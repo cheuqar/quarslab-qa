@@ -37,6 +37,8 @@ Mac and Windows are the personal edition's target platforms. The native launcher
 
 For a second exercise, [test a Harbor Fern decision letter](docs/harbor-fern-claims-lab.md). The walkthrough starts with a fresh fictional claim and follows a cited policy rule through independent review and browser evidence. After practice, [set up a separate project](personal/README.md#try-your-first-case-and-switch-to-your-own-site) with your own approved test site and source documents. When a rule changes, [rerun selected cases, compare results and preview a report](personal/README.md#rerun-cases-and-share-a-report).
 
+See the [QA Hub 0.1.1 decision-letter retest](docs/harbor-fern-qa-hub-011-retest.md) for results and evidence from both fixture profiles.
+
 ## Models and source documents
 
 You can prepare a project, import documents and reopen saved evidence before connecting a model. Research, design, independent review and browser-agent runs require a working connection and consent for the data sent. Live OpenCode Go use has been exercised through a previously signed-in OpenCode CLI. Live dispatch from an ordinary Personal API key entered in QA Hub is pending. Ollama and vLLM connections are experimental. See [model setup and retries](personal/README.md#model-settings).
