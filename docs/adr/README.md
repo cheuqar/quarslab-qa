@@ -134,6 +134,8 @@ Even if a lookup check asks only whether the tester left the page and found the 
 
 Identify the exact gap and ask the reviewer only about the affected checks. A missing review citation cannot justify submitting the form again. Record the new version when using original observations for later engineering comparisons and preserve the earlier result. Test wrong records, wrong runs, missing steps, opposite values and missing required inputs.
 
+P5 follow-up, 2026-12-11. When a readback proposal lacks corroboration for a named input, the retry identifies the accepted bindings and eligible pairs of input and field handles. The reviewer checks the missing pair against the original evidence and keeps the frozen expectation. If the proof is absent, the outcome remains inconclusive. Literal field comparisons and the issued-ID proof still apply.
+
 ## ADR-025 Make the test basis explicit for reruns (accepted in P4)
 
 A HK$300 meal with no explanation has opposite expectations under rules saying “over HK$300” and “HK$300 or more”. The tester chooses a verifiable original basis or new sources and expectations. Each choice creates a new run linked to the earlier case, with its own authorization and evidence. The original run retains its findings, citations and outcome. This limits work to the selected cases and keeps newer rules from changing an earlier result.

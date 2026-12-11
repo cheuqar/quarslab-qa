@@ -524,6 +524,23 @@ function inputIssue(input, evidence, action, fromReadback) {
     ? 'input_changed_in_outcome' : null;
 }
 
+function readbackPassIssue(comparison, field, input, refs) {
+  if (field.readbackValue === null || field.readbackValue !== field.confirmationValue) {
+    return { code: 'readback_field_mismatch', field: comparison.field };
+  }
+  // Preserve literal equality for ordinary fields. Checkbox wording needs the reviewer's explanation.
+  if (typeof input.value === 'string' ? field.confirmationValue !== input.value : !isText(comparison.reason)) {
+    return { code: 'readback_input_not_established', field: comparison.field, name: comparison.name };
+  }
+  const namedSourceControl = refs.saveControls.find(control => control.name === field.label
+    && !control.sensitive && visibleValue(control) !== undefined);
+  const sameLabelField = [...refs.readbackFields.values()].find(item => item.label === input.control);
+  if ((namedSourceControl && input.ref !== namedSourceControl.ref) || (sameLabelField && field !== sameLabelField)) {
+    return { code: 'readback_field_label_mismatch', field: comparison.field, name: comparison.name };
+  }
+  return null;
+}
+
 function readbackIssue(row, data, refs, sameRecord) {
   if (row.verdict === 'pass' && !sameRecord.matches) return { code: 'readback_identity_mismatch' };
   if ((!refs.readbackFields.size && !data.length) || (row.verdict === 'fail' && !sameRecord.matches)) return null;
@@ -537,18 +554,9 @@ function readbackIssue(row, data, refs, sameRecord) {
     if (!field || !input || compared.has(comparison.field) || mapped.has(comparison.name)) return { code: 'invalid_readback_field' };
     compared.add(comparison.field);
     mapped.add(comparison.name);
-    if (row.verdict !== 'pass') continue;
-    if (field.readbackValue === null || field.readbackValue !== field.confirmationValue) return { code: 'readback_field_mismatch', field: comparison.field };
-    // Preserve the literal lookup of ordinary input values. For checkbox polarity the reviewer
-    // must interpret the actual confirmation wording and explain that interpretation explicitly.
-    if (typeof input.value === 'string' ? field.confirmationValue !== input.value : !isText(comparison.reason)) {
-      return { code: 'readback_input_not_established', field: comparison.field, name: comparison.name };
-    }
-    const namedSourceControl = refs.saveControls.find(control => control.name === field.label
-      && !control.sensitive && visibleValue(control) !== undefined);
-    const sameLabelField = [...refs.readbackFields.values()].find(item => item.label === input.control);
-    if ((namedSourceControl && input.ref !== namedSourceControl.ref) || (sameLabelField && field !== sameLabelField)) {
-      return { code: 'readback_field_label_mismatch', field: comparison.field, name: comparison.name };
+    if (row.verdict === 'pass') {
+      const issue = readbackPassIssue(comparison, field, input, refs);
+      if (issue) return issue;
     }
   }
   if (row.verdict !== 'pass') return null;
@@ -558,6 +566,32 @@ function readbackIssue(row, data, refs, sameRecord) {
       || [...refs.readbackFields.values()].some(field => field.label === input.control || field.confirmationValue === input.value))
     && !mapped.has(input.names[0]));
   return missed ? { code: 'missing_readback_input', name: missed.names[0] } : null;
+}
+
+function missingReadbackCorrection(name, row, data, refs, sameRecord) {
+  const occupied = new Map(data.map(binding => [binding.ref, binding.name]));
+  const preSaveInputs = [...refs.inputs].filter(([, input]) => input.evidenceId === sameRecord.saveInputsEvidenceId);
+  const retainedInputs = preSaveInputs.filter(([, input]) => occupied.has(input.ref))
+    .map(([handle, input]) => ({ name: occupied.get(input.ref), handle }));
+  const retainedFields = row.readbackFields.map(({ name, field }) => ({ name, field }));
+  const usedFields = new Set(retainedFields.map(({ field }) => field));
+  const existing = retainedInputs.find(binding => binding.name === name);
+  const eligiblePairs = [];
+  let checkboxNeedsInterpretation = false;
+  for (const [handle, input] of preSaveInputs) {
+    if (!input.names.includes(name) || (existing ? existing.handle !== handle : occupied.has(input.ref))
+        || (name === refs.checkboxData && input.role !== 'checkbox')) continue;
+    if (typeof input.value === 'boolean') {
+      checkboxNeedsInterpretation = true;
+      continue;
+    }
+    for (const [field, values] of refs.readbackFields) {
+      if (!usedFields.has(field) && !readbackPassIssue({ name, field }, values, input, refs)) {
+        eligiblePairs.push({ handle, field });
+      }
+    }
+  }
+  return { retainedInputs, retainedFields, eligiblePairs, ...(checkboxNeedsInterpretation ? { checkboxNeedsInterpretation } : {}) };
 }
 
 function measuredOpinion(row, observations, timeline, plan, sameRecord, refs, findings) {
@@ -620,7 +654,11 @@ function measuredOpinion(row, observations, timeline, plan, sameRecord, refs, fi
     return { code: 'missing_checkbox_input', name: refs.checkboxData };
   }
   const comparisonIssue = fromReadback && readbackIssue(row, data, refs, fromReadback);
-  if (comparisonIssue) return comparisonIssue;
+  if (comparisonIssue) {
+    return comparisonIssue.code === 'missing_readback_input'
+      ? { ...comparisonIssue, exactCorroboration: missingReadbackCorrection(comparisonIssue.name, row, data, refs, fromReadback) }
+      : comparisonIssue;
+  }
   return { data, observation: { id: evidence.id, quote }, fromReadback, submission };
 }
 
@@ -644,6 +682,7 @@ function resultOpinion(value, design, designReview, observations, timeline, same
   const { byId, unidentified } = indexCheckRows(rows, requested);
   const issues = [];
   const rejected = [];
+  const exactCorroborations = new Map();
   const checks = requested.map(({ id: checkId }) => {
     const row = byId.get(checkId);
     const basicIssue = opinionIssue(row, observations);
@@ -651,7 +690,9 @@ function resultOpinion(value, design, designReview, observations, timeline, same
     const measured = basicIssue ? { code: basicIssue } : row.verdict === 'inconclusive' ? {} :
       measuredOpinion(row, observations, timeline, plan, sameRecord, refs, findings);
     if (measured.code) {
-      const issue = { checkId, ...measured };
+      const { exactCorroboration, ...details } = measured;
+      if (exactCorroboration) exactCorroborations.set(checkId, exactCorroboration);
+      const issue = { checkId, ...details };
       issues.push(issue);
       for (const proposal of value.checks.filter(proposal => proposal?.checkId === checkId)) {
         const json = JSON.stringify(proposal);
@@ -680,7 +721,7 @@ function resultOpinion(value, design, designReview, observations, timeline, same
     };
   });
   if (unidentified) issues.push({ code: 'unknown_check', count: unidentified });
-  return { summary: value.summary, checks, issues, rejected };
+  return { summary: value.summary, checks, issues, rejected, exactCorroborations };
 }
 
 export async function reviewExecutionEvidence(context, ask) {
@@ -729,6 +770,11 @@ export async function reviewExecutionEvidence(context, ask) {
   if (observations.length && retryable.length) {
     const requested = plan.checks.filter(check => retryable.some(issue => issue.checkId === check.id));
     const correction = retryable.map(issue => {
+      const exactCorroboration = review.exactCorroborations.get(issue.checkId);
+      if (exactCorroboration) {
+        return { ...issue, exactCorroboration,
+          evidenceToCheck: 'Keep retainedInputs and retainedFields. Add only the missing name using one eligible I and F pair if the original supports it. Reuse an existing input binding for that name. If a checkbox needs interpretation, use only its observed checked state and explain the exact matching display wording. If the missing corroboration is unsupported, return inconclusive. Do not add unrelated fields or infer equivalence from formatted text or blank-value labels.' };
+      }
       if (sameRecordProof && ['missing_input_bindings', 'missing_readback_fields'].includes(issue.code)) {
         return { ...issue, evidenceToCheck: 'Corroborate the original save with verified preSaveInputHandles and readbackFields. The issued reference is separate. Use only matched evidence and judge this check independently.' };
       }
