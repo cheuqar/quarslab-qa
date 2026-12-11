@@ -311,7 +311,10 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
       const { field, value } = run.rerun.measurement;
       task.scope = `${scope}\nEvaluate only the selected test input ${JSON.stringify(field)} = ${JSON.stringify(value)}. Derive the expectation from the newly confirmed sources.`;
     }
-    return { ...publicEngineContext(project, run), task, sources, steering, signal };
+    const site = store.browserSite(project.id);
+    const login = site?.login;
+    const approvedDocumentIdentity = login ? { account: login.accountValue, role: login.role, revision: site.revision } : undefined;
+    return { ...publicEngineContext(project, run), task, sources, steering, signal, approvedDocumentIdentity };
   }
 
   async function authoringReady(project, run, operation, signal) {
@@ -778,8 +781,8 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
         ...(run.rerun?.mode === 'current' ? { expectedConfirmedAt: timestamp() } : {}),
         sitePolicy: policy, rationale, authorizedAt: timestamp(),
       };
-      if (design.testCase.documentObservation && !documentAdmission(authorization, design.testCase.documentObservation)) {
-        throw new RequestError(400, 'Choose the registered document page and the account named in this case. This case only observes the starting page.');
+      if (design.testCase.documentObservation && !documentAdmission(authorization, design.testCase.documentObservation, design.approvedDocumentIdentity)) {
+        throw new RequestError(400, 'Choose the registered document page and account with read-only permissions. If site permissions changed, review a new design before running the case.');
       }
       run.authorization = authorization;
       run.active = 'execution';

@@ -26,7 +26,7 @@ function requireAuthorizedRun(context) {
   requireContract(['http:', 'https:'].includes(url.protocol) && !url.username && !url.password
     && !url.search && !url.hash, 'The authorized target must be an ordinary web address without a credential or query.');
   if (design.testCase.documentObservation) {
-    requireContract(documentAdmission(authorization, design.testCase.documentObservation),
+    requireContract(documentAdmission(authorization, design.testCase.documentObservation, design.approvedDocumentIdentity),
       'This case requires its registered starting page and any specified account, with no browser actions or saving.');
   }
   if (design.testCase.sameRecordLookup) {
@@ -493,7 +493,7 @@ async function documentEvidence(context, observations) {
   const { authorization, design, execution } = context;
   const { documentObservation, testData, preconditions, sameRecordLookup } = design.testCase;
   if (!documentObservation) return;
-  if (preconditions.length || sameRecordLookup || !documentAdmission(authorization, documentObservation)
+  if (preconditions.length || sameRecordLookup || !documentAdmission(authorization, documentObservation, design.approvedDocumentIdentity)
       || digest(authorization) !== execution.authorizationDigest || execution.actions.length || execution.observations.length !== 1
       || observations.size !== 1) return null;
   const events = await executionEvents(context);

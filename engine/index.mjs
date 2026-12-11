@@ -23,7 +23,7 @@ function scenarioData(value) {
   return { title: value.title, objective: value.objective };
 }
 
-function documentObservation(value, { preconditions, testData, checks }) {
+function documentObservation(value, { preconditions, testData, checks }, { approvedDocumentIdentity, task }) {
   if (value === undefined) return;
   requireContract(isText(value?.heading) && Array.isArray(value.outcomes) && !preconditions.length
     && testData.length && testData.every(({ value }) => isText(value))
@@ -39,12 +39,47 @@ function documentObservation(value, { preconditions, testData, checks }) {
   requireContract(!checkIds.size && labels.every(Boolean) && new Set(labels).size === labels.length,
     'Name all document checks and use distinct labels for the subject and measured fields.');
   const { heading, account, role } = value;
-  requireContract((account === undefined || isText(account)) && (role === undefined || isText(account) && isText(role)),
-    'A required document account needs a name before it can have a role.');
+  const confirmedInputs = [task.scope, ...(task.clarifications ?? []).map(({ answer }) => answer)];
+  const stated = (value, approved) => value === undefined || (isText(value) && value === approved
+    && confirmedInputs.some(input => input?.includes(value)));
+  requireContract(stated(account, approvedDocumentIdentity?.account) && stated(role, approvedDocumentIdentity?.role),
+    'A named account or role must match both the confirmed scope and approved site sign-in. Omit generic account references, or ask the tester to resolve a specific missing or conflicting identity.');
   return { heading, outcomes, ...(account === undefined ? {} : { account }), ...(role === undefined ? {} : { role }) };
 }
 
-function caseData(value, sourceMap) {
+function selectableRules(sourceKnowledge, { runId, taskDigest, sourceInputDigest }) {
+  const rules = sourceKnowledge.rules.map((rule, index) => {
+    const fingerprint = digest([runId, taskDigest, sourceInputDigest, rule]).slice(0, 8);
+    return { ref: `R${index + 1}-${fingerprint}`, ...rule };
+  });
+  return { rules, byRef: new Map(rules.map(rule => [rule.ref, rule.citations])) };
+}
+
+function checkCitations(row, sourceMap, ruleCitations, position, index) {
+  const check = /^[A-Za-z0-9_-]{1,40}$/u.test(row.id) ? row.id : String(index + 1);
+  const label = position ? `${position} case, check ${check}` : `Check ${check}`;
+  try {
+    const selected = row.ruleRefs === undefined ? [] : row.ruleRefs;
+    requireContract(Array.isArray(selected) && selected.every(ref => ruleCitations.has(ref))
+      && new Set(selected).size === selected.length, 'Use only distinct ruleRefs supplied for this draft.');
+    requireContract(row.citations === undefined || Array.isArray(row.citations)
+      && row.citations.every(item => item && typeof item === 'object' && !Array.isArray(item)),
+    'Explicit citations must be original source citation objects.');
+    const explicit = row.citations === undefined ? [] : citations(row.citations, sourceMap);
+    const resolved = selected.flatMap(ref => ruleCitations.get(ref));
+    const checked = resolved.length ? citations(resolved, sourceMap) : [];
+    requireContract(digest(checked) === digest(resolved), 'The selected rule no longer matches the original source versions.');
+    const combined = [...explicit, ...checked];
+    requireContract(combined.length > 0, 'A business outcome needs an original citation or an applicable rule reference.');
+    return [...new Map(combined.map(citation => [digest(citation), citation])).values()];
+  } catch (error) {
+    if (!(error instanceof StageError)) throw error;
+    const available = [...ruleCitations.keys()].join(', ');
+    throw new StageError(error.code, `${label}: ${error.message} Choose the relevant ruleRefs from sourceKnowledge.rules (${available}), or provide exact citations. For a starting document, keep identifying fields in testData and cite only the measured business outcomes in checks.`);
+  }
+}
+
+function caseData(value, sourceMap, ruleCitations, context, position) {
   if (Object.hasOwn(value, 'questions')) {
     const unresolved = questions(value.questions);
     if (unresolved.length) return { questions: unresolved };
@@ -56,15 +91,15 @@ function caseData(value, sourceMap) {
     return { name: row.name, value: row.value };
   });
   requireContract(new Set(testData.map(row => row.name)).size === testData.length, 'Use each test-data name only once.');
-  const checks = uniqueItems(value.checks, row => {
-    requireContract(isText(row.id) && isText(row.title) && isText(row.expected), 'Each check needs a unique ID, title and expected outcome.');
+  const checks = uniqueItems(value.checks, (row, index) => {
+    requireContract(isText(row?.id) && isText(row.title) && isText(row.expected), 'Each check needs a unique ID, title and expected outcome.');
     requireContract(row.evidenceScope === undefined || checkEvidenceScopes.includes(row.evidenceScope),
       'Each evidence scope must use a supported observation type.');
-    return { id: row.id, title: row.title, expected: row.expected, citations: citations(row.citations, sourceMap),
+    return { id: row.id, title: row.title, expected: row.expected, citations: checkCitations(row, sourceMap, ruleCitations, position, index),
       ...(row.evidenceScope ? { evidenceScope: row.evidenceScope } : {}) };
   }, 'The case needs unique source-backed checks.');
   const { title, preconditions } = value;
-  const reading = documentObservation(value.documentObservation, { preconditions, testData, checks });
+  const reading = documentObservation(value.documentObservation, { preconditions, testData, checks }, context);
   return { title, preconditions, testData, checks, ...(reading ? { documentObservation: reading } : {}) };
 }
 
@@ -306,9 +341,10 @@ export function createEngine({ model, browser } = {}) {
             ...(input.boundaryCase ? { boundaryCase: input.boundaryCase, confirmedStudyScope: context.task.confirmedStudyScope } : {}),
           }, scenarioData);
           data.scenario = scenario;
+          const { rules, byRef } = selectableRules(sourceKnowledge, data);
           const designCase = await ask('case-data', {
-            ...input, sourceKnowledge, scenario, priorTestData: revision?.priorTestData
-          }, value => caseData(value, sourceMap));
+            ...input, sourceKnowledge: { ...sourceKnowledge, rules }, scenario, priorTestData: revision?.priorTestData
+          }, value => caseData(value, sourceMap, byRef, context));
           if (designCase.questions) {
             data.caseDataQuestions = designCase.questions;
             throw new StageError('unresolved_test_data', 'The case needs clarification on its required test data.', 'blocked');
@@ -321,6 +357,9 @@ export function createEngine({ model, browser } = {}) {
             data.scenario = caseScenario(context, designCase, scenario);
           }
           data.testCase = await planCase(ask, designCase, context.task, input.boundaryCase);
+          if (data.testCase.documentObservation && context.approvedDocumentIdentity) {
+            data.approvedDocumentIdentity = context.approvedDocumentIdentity;
+          }
         } catch (error) {
           error.data = { ...data, partial: true };
           throw error;
@@ -348,7 +387,8 @@ export function createEngine({ model, browser } = {}) {
           data.scenario = await ask('scenario', {
             scope: context.task.scope, ruleStatements: data.sourceKnowledge.rules.map(rule => rule.statement),
           }, scenarioData);
-          const prepared = await ask('boundary-cases', { ...input, ...data }, value => {
+          const { rules, byRef } = selectableRules(data.sourceKnowledge, fixedDesign(context, [...sourceMap.values()]));
+          const prepared = await ask('boundary-cases', { ...input, ...data, sourceKnowledge: { ...data.sourceKnowledge, rules } }, value => {
             const unresolved = value.questions === undefined ? [] : questions(value.questions);
             if (unresolved.length) return { questions: unresolved };
             const boundary = boundaryData(value.boundary ?? {}, sourceMap);
@@ -357,7 +397,7 @@ export function createEngine({ model, browser } = {}) {
             const cases = boundary.cases.map(({ position, value: fixed }) => {
               const row = value.cases.find(entry => entry.position === position);
               requireContract(row, `The ${position} case is missing.`);
-              const preparedCase = caseData(row, sourceMap);
+              const preparedCase = caseData(row, sourceMap, byRef, context, position);
               requireContract(!preparedCase.questions, 'Return unresolved questions at the top level.');
               requireBoundaryValue(preparedCase, { field: boundary.field, value: fixed });
               return { position, caseData: preparedCase };
@@ -386,6 +426,9 @@ export function createEngine({ model, browser } = {}) {
           ...fixedDesign(context, sources), sourceKnowledge, scenario: caseScenario(context, caseData), boundary,
           testCase: await planCase(ask, caseData, context.task, boundary),
         };
+        if (data.testCase.documentObservation && context.approvedDocumentIdentity) {
+          data.approvedDocumentIdentity = context.approvedDocumentIdentity;
+        }
         return { ...data, digest: digest(data) };
       });
     },

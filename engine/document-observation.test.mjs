@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { sitePolicy } from '../workers/browser/policy.mjs';
-import { digest } from './contracts.mjs';
+import { digest, documentAdmission } from './contracts.mjs';
 import { createEngine } from './index.mjs';
 
 const rule = 'The permit displays the assigned collection desk.';
@@ -14,7 +14,8 @@ const checksum = value => createHash('sha256').update(value).digest('hex');
 const context = {
   project: { id: 'practice' }, run: { id: 'read-permit', projectId: 'practice' },
   sources: [{ id: 'S1', documentId: 'instructions', version: 1, title: 'Permit rules', text: rule, sha256: checksum(rule), locator }],
-  task: { question: 'Which desk does the permit display?', scope: 'Read the permit at its starting page only. No clicks or other actions.',
+  approvedDocumentIdentity: { account: 'Training Squad', role: 'Member', revision: 'preset-1' },
+  task: { question: 'Which desk does the permit display?', scope: 'Read the permit at its starting page only as Training Squad in the Member role. No clicks or other actions.',
     clarifications: [{ questions: ['Where was the issue status checked?'], answer: 'I confirmed issued status on the index during setup.' }] },
 };
 const citations = [{ id: 'S1', quote: rule, locator }];
@@ -89,13 +90,62 @@ test('reject a measured outcome reused as a subject field during design', async 
   assert.match(result.error.message, /distinct labels/);
 });
 
+test('reject unapproved or unstated account bindings before proposing a plan', async () => {
+  for (const account of ['other@example.test', 'authorized account', 'Training Squad']) {
+    const generic = { ...context, task: { scope: 'Read the permit using the registered account.' } };
+    const draft = { ...caseData, documentObservation: { ...caseData.documentObservation, account, role: undefined } };
+    const result = await author({ draft }).design(generic);
+    assert.equal(result.status, 'failed');
+    assert.match(result.error.message, /confirmed scope and approved site sign-in/);
+    assert.ok(!result.calls.some(call => call.role === 'plan'));
+  }
+  const missingApproval = await author().design({ ...context, approvedDocumentIdentity: undefined });
+  assert.equal(missingApproval.status, 'failed');
+  assert.match(missingApproval.error.message, /approved site sign-in/);
+});
+
+test('bind the registered identity locally while preserving explicit historical requirements', async () => {
+  const generic = { ...context, task: { scope: 'Read the permit using the registered account.' } };
+  const { heading, outcomes } = caseData.documentObservation;
+  const draft = { ...caseData, documentObservation: { heading, outcomes } };
+  const privateIdentity = input => {
+    assert.doesNotMatch(JSON.stringify(input), /Training Squad|Member|preset-1|approvedDocumentIdentity/u);
+  };
+  const qa = engine({
+    'source-knowledge': { rules: [{ statement: rule, citations }], questions: [] },
+    scenario: { title: 'Read permit', objective: 'Check collection desk.' },
+    'case-data': input => { privateIdentity(input); return draft; },
+    plan(input) {
+      privateIdentity(input);
+      return { steps: [{ id: 'P1', instruction: 'Check the same permit’s heading and labeled subject fields, then read Collection desk.' }],
+        checkSteps: [{ checkId: 'C1', stepId: 'P1' }] };
+    },
+    'design-review': input => { privateIdentity(input); return { verdict: 'proceed', findings: [], summary: 'Reviewed.' }; },
+  });
+  const { design, designReview } = await reviewDesign(qa, generic);
+  assert.equal(designReview.verdict, 'proceed');
+  assert.deepEqual(design.approvedDocumentIdentity, context.approvedDocumentIdentity);
+  assert.deepEqual(design.testCase.documentObservation, { heading, outcomes });
+  const sitePolicy = { origin, startPaths: ['/permit'], revision: 'preset-1', login: { accountValue: 'Training Squad', role: 'Member' } };
+  const authorization = { url, allowedActions: [], allowWrites: false, sitePolicy };
+  assert.equal(documentAdmission(authorization, design.testCase.documentObservation, design.approvedDocumentIdentity), true);
+  for (const altered of [{ ...sitePolicy, revision: 'preset-2' }, { ...sitePolicy, login: undefined },
+    { ...sitePolicy, login: { ...sitePolicy.login, role: 'Manager' } }]) {
+    assert.equal(documentAdmission({ ...authorization, sitePolicy: altered }, design.testCase.documentObservation,
+      design.approvedDocumentIdentity), false);
+  }
+  assert.equal(documentAdmission(authorization, caseData.documentObservation), true);
+  assert.equal(documentAdmission({ ...authorization, sitePolicy: { ...sitePolicy, login: { accountValue: 'Other', role: 'Member' } } },
+    caseData.documentObservation), false);
+});
+
 async function original(t, changes = {}) {
   const qa = author();
   const { design, designReview } = await reviewDesign(qa);
   assert.equal(designReview.verdict, 'proceed');
   const { run, project } = context;
-  const policy = sitePolicy({ origin, startPaths: ['/permit'], login: { mode: 'preset', path: '/sign-in', submitPath: '/sign-in/select',
-    button: 'Training Squad', identityPath: '/', accountValue: 'Training Squad', role: 'Member' } });
+  const policy = { ...sitePolicy({ origin, startPaths: ['/permit'], login: { mode: 'preset', path: '/sign-in', submitPath: '/sign-in/select',
+    button: 'Training Squad', identityPath: '/', accountValue: 'Training Squad', role: 'Member' } }), revision: 'preset-1' };
   const authorization = { runId: run.id, projectId: project.id, designDigest: design.digest, url, allowWrites: false, allowedActions: [], sitePolicy: policy };
   const artifactDir = await mkdtemp(join(tmpdir(), 'document-observation-'));
   t.after(() => rm(artifactDir, { recursive: true, force: true }));

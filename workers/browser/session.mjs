@@ -336,9 +336,11 @@ export class BrowserSession {
         if (!form) throw new Error('The approved preset is unavailable.');
         this.presetSubmission = form.body;
         this.submittingLogin = true;
+        const submitUrl = this.policy.origin + this.login.submitPath;
+        // The sign-in page blocks scripts. Submit the verified native form without a pointer action.
         await Promise.all([
-          this.page.waitForURL(this.policy.origin + this.login.submitPath, { waitUntil: 'domcontentloaded', timeout }),
-          form.selected.click(),
+          this.page.waitForResponse(response => response.url() === submitUrl && response.request().method() === 'POST', { timeout }),
+          form.selected.evaluate(button => HTMLFormElement.prototype.requestSubmit.call(button.form, button)),
         ]);
         if (!this.loginResponded) throw new Error('The preset did not establish a session.');
         return;

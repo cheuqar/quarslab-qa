@@ -18,12 +18,14 @@ export function isText(value) {
 
 export const comparableFieldName = name => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 
-export function documentAdmission(authorization, document) {
+export function documentAdmission(authorization, document, approvedIdentity) {
   const { url, sitePolicy, allowWrites, allowedActions } = authorization ?? {};
   if (allowWrites !== false || !Array.isArray(allowedActions) || allowedActions.length || !sitePolicy) return false;
   if (!URL.canParse(url)) return false;
   const start = new URL(url);
   const login = sitePolicy.login;
+  if (approvedIdentity && (sitePolicy.revision !== approvedIdentity.revision
+      || login?.accountValue !== approvedIdentity.account || login?.role !== approvedIdentity.role)) return false;
   return start.origin === sitePolicy.origin && sitePolicy.startPaths?.includes(start.pathname)
     && (document.account === undefined || login?.accountValue === document.account)
     && (document.role === undefined || login?.role === document.role);
