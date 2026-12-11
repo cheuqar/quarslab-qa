@@ -387,20 +387,35 @@ function evidenceTimeline(execution, observations) {
   });
 }
 
+async function executionEvents({ artifactDir, execution }) {
+  const journal = await verifiedArtifact(artifactDir, execution.artifacts.find(artifact => artifact.id === 'execution-events'));
+  if (!journal) return null;
+  try {
+    const events = journal.toString('utf8').trimEnd().split('\n').map(line => JSON.parse(line));
+    return events.every(event => event && typeof event.kind === 'string') ? events : null;
+  } catch {
+    return null;
+  }
+}
+
+function recordedAction(events, action) {
+  const event = events[action.workerSequence - 1];
+  const before = events.slice(0, action.workerSequence - 1).findLast(entry => entry.kind === 'observation');
+  const after = events.slice(action.workerSequence).find(entry => entry.kind === 'observation' || entry.kind === 'action');
+  return event?.sequence === action.workerSequence && event.kind === 'action' && event.type === action.type
+    && event.target === action.target && event.status === 'performed' && action.status === event.status
+    && before?.evidenceId === action.beforeEvidenceId && after?.evidenceId === action.afterEvidenceId
+    && digest([event.write, event.issuedReference, event.lookup]) === digest([action.write, action.issuedReference, action.lookup]);
+}
+
 async function recordEvidence(context, observations, actions) {
   const spec = context.design.testCase.sameRecordLookup;
   if (!spec) return null;
   const { authorization, execution } = context;
   if (authorization?.allowSameRecordLookup !== true || !authorization.sitePolicy
       || digest(authorization) !== execution.authorizationDigest) return null;
-  const journal = await verifiedArtifact(context.artifactDir, execution.artifacts.find(artifact => artifact.id === 'execution-events'));
-  if (!journal) return null;
-  let events;
-  try {
-    events = journal.toString('utf8').trimEnd().split('\n').map(line => JSON.parse(line));
-  } catch {
-    return null;
-  }
+  const events = await executionEvents(context);
+  if (!events) return null;
   if (events[0]?.kind !== 'open' || events[0].runId !== execution.runId || events[0].url !== authorization.url
       || events[0].allowSameRecordLookup !== true || events.filter(event => event.kind === 'write-intent').length !== 1) return null;
   const writes = actions.filter(action => action.write);
@@ -410,19 +425,10 @@ async function recordEvidence(context, observations, actions) {
   const [save] = writes;
   const [fill] = fills;
   const [read] = reads;
-  function recorded(action) {
-    const event = events[action.workerSequence - 1];
-    const before = events.slice(0, action.workerSequence - 1).findLast(entry => entry.kind === 'observation');
-    const after = events.slice(action.workerSequence).find(entry => entry.kind === 'observation' || entry.kind === 'action');
-    return event?.sequence === action.workerSequence && event.kind === 'action' && event.type === action.type
-      && event.target === action.target && event.status === 'performed' && action.status === event.status
-      && before?.evidenceId === action.beforeEvidenceId && after?.evidenceId === action.afterEvidenceId
-      && digest([event.write, event.issuedReference, event.lookup]) === digest([action.write, action.issuedReference, action.lookup]);
-  }
   const source = observations.get(fill.issuedReference.sourceEvidenceId);
   const filled = observations.get(fill.afterEvidenceId);
   const outcome = observations.get(read.afterEvidenceId);
-  if (!source || !filled || !outcome || ![save, fill, read].every(recorded)
+  if (!source || !filled || !outcome || ![save, fill, read].every(action => recordedAction(events, action))
       || !successfulSave(save, source, spec.confirmationQuote, authorization.sitePolicy.origin)
       || source.sequence >= observations.get(fill.beforeEvidenceId).sequence || filled.id !== read.beforeEvidenceId
       || read.lookup.state !== 'responded' || read.lookup.url !== outcome.url
@@ -437,6 +443,67 @@ async function recordEvidence(context, observations, actions) {
   const matches = read.lookup.httpStatus >= 200 && read.lookup.httpStatus < 300 && result?.length === 1 && result[0].value === from[0].value;
   return { sourceEvidenceId: source.id, saveInputsEvidenceId: save.beforeEvidenceId, filledEvidenceId: filled.id,
     readbackEvidenceId: outcome.id, label, value: from[0].value, matches: Boolean(matches) };
+}
+
+async function readOnlyNavigation(context, observations, actions) {
+  const result = new Map();
+  const { authorization, design, execution } = context;
+  const plan = design.testCase;
+  if (authorization?.allowWrites !== false || !authorization.allowedActions?.includes('click') || !authorization.sitePolicy || plan.sameRecordLookup
+      || !plan.testData.length || !plan.checks.some(check => check.evidenceScope === 'browser_observation')
+      || digest(authorization) !== execution.authorizationDigest || actions.some(action => action.write)) return result;
+  const events = await executionEvents(context);
+  const open = events?.[0];
+  if (open?.kind !== 'open' || open.runId !== execution.runId || open.url !== authorization.url
+      || open.allowWrites !== false || events.some(event => event.kind === 'write-intent')) return result;
+  const start = observations.get(events.find(event => event.kind === 'observation')?.evidenceId);
+  if (start?.sequence !== 1 || start.url !== authorization.url) return result;
+  result.set(start.id, []);
+  for (const action of actions) {
+    const before = observations.get(action.beforeEvidenceId);
+    const after = observations.get(action.afterEvidenceId);
+    if (!result.has(before.id) || before.url === after.url || action.type !== 'click' || action.controlRole !== 'link'
+        || !allowsRequest(authorization.sitePolicy, before.url, 'GET', false)
+        || !allowsRequest(authorization.sitePolicy, after.url, 'GET', false) || !recordedAction(events, action)) continue;
+    result.set(after.id, [...result.get(before.id), { evidenceId: before.id, link: action.control }]);
+  }
+  result.delete(start.id);
+  return result;
+}
+
+const comparableFieldName = name => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+
+function verifiedReadContext(bindings, earlier, plan, refs, observations) {
+  if (!Array.isArray(bindings) || !bindings.length) return null;
+  const result = [];
+  const names = new Set();
+  for (const binding of bindings) {
+    const evidenceId = refs.snapshots.get(binding?.snapshot);
+    const context = earlier.find(entry => entry.evidenceId === evidenceId);
+    const value = plan.testData.find(item => item.name === binding?.name)?.value;
+    if (!context || !isText(value) || names.has(binding.name)) return null;
+    const { name, source, label } = binding;
+    if (source === 'selected_link' && context.link === value) {
+      result.push({ name, evidenceId, source, value });
+    } else if (source === 'labeled_field' && isText(label) && comparableFieldName(label) === comparableFieldName(name)) {
+      const original = observations.get(evidenceId).recordFields ?? [];
+      const matches = original.filter(field => typeof field?.label === 'string' && comparableFieldName(field.label) === comparableFieldName(label));
+      if (matches.length !== 1 || matches[0].label !== label || matches[0].value !== value) return null;
+      result.push({ name, evidenceId, source, label, value });
+    } else {
+      return null;
+    }
+    names.add(binding.name);
+  }
+  return result;
+}
+
+function readOutcomeSource({ source, label, quote }, evidence) {
+  if (source === 'page_title' && quote === evidence.title) return { source };
+  if (source !== 'labeled_field' || !isText(label)) return null;
+  const fields = (evidence.recordFields ?? []).filter(field => field?.label === label);
+  if (fields.length !== 1 || typeof fields[0].value !== 'string' || quote !== `${label}\n${fields[0].value}`) return null;
+  return { source, label };
 }
 
 function visibleValue(control) {
@@ -594,7 +661,7 @@ function missingReadbackCorrection(name, row, data, refs, sameRecord) {
   return { retainedInputs, retainedFields, eligiblePairs, ...(checkboxNeedsInterpretation ? { checkboxNeedsInterpretation } : {}) };
 }
 
-function measuredOpinion(row, observations, timeline, plan, sameRecord, refs, findings) {
+function measuredOpinion(row, observations, timeline, plan, sameRecord, refs, findings, navigation) {
   const check = plan.checks.find(check => check.id === row.checkId);
   if (check.evidenceScope === 'record_absence' || findings.some(finding => finding.kind === 'unproven_expectation')) {
     return { code: 'unproven_expectation' };
@@ -630,8 +697,20 @@ function measuredOpinion(row, observations, timeline, plan, sameRecord, refs, fi
   if ((declaredReadback || claimsReadbackFields) && !fromReadback) {
     return { code: sameRecord ? 'wrong_readback_snapshot' : 'no_verified_readback_chain' };
   }
+  const earlier = check.evidenceScope === 'browser_observation' && navigation.get(evidence.id);
+  let readContext;
+  let readSource;
+  if (conditions.readContext !== undefined) {
+    if (!earlier || conditions.data.length) return { code: 'read_context_outside_navigation' };
+    readContext = verifiedReadContext(conditions.readContext, earlier, plan, refs, observations);
+    if (!readContext) return { code: 'unverified_read_context' };
+    readSource = readOutcomeSource(row.observation, evidence);
+    if (!readSource) return { code: 'unverified_read_outcome' };
+  }
   if (plan.preconditions.length && !action && !conditions.data.length) return { code: 'preconditions_without_observed_exercise' };
-  if ((plan.testData.length || preSubmit) && !conditions.data.length) return { code: 'missing_input_bindings' };
+  if ((plan.testData.length || preSubmit) && !conditions.data.length && !readContext) {
+    return { code: earlier ? 'missing_read_context' : 'missing_input_bindings' };
+  }
   const data = [];
   const used = new Set();
   for (const binding of conditions.data) {
@@ -659,7 +738,8 @@ function measuredOpinion(row, observations, timeline, plan, sameRecord, refs, fi
       ? { ...comparisonIssue, exactCorroboration: missingReadbackCorrection(comparisonIssue.name, row, data, refs, fromReadback) }
       : comparisonIssue;
   }
-  return { data, observation: { id: evidence.id, quote }, fromReadback, submission };
+  return { data, readContext, navigationEvidenceIds: readContext ? earlier.map(entry => entry.evidenceId) : [],
+    observation: { id: evidence.id, quote, ...readSource }, fromReadback, submission };
 }
 
 function opinionIssue(row, observations) {
@@ -673,7 +753,7 @@ function opinionIssue(row, observations) {
 
 const RETAINED_PROPOSAL_BYTES = 12_000;
 
-function resultOpinion(value, design, designReview, observations, timeline, sameRecord, refs, requested = design.testCase.checks) {
+function resultOpinion(value, design, designReview, observations, timeline, sameRecord, refs, navigation, requested = design.testCase.checks) {
   const plan = design.testCase;
   requireContract(Array.isArray(value.checks), 'Result review needs a checks array.');
   const rows = value.checks.map(row => row && typeof row === 'object'
@@ -688,7 +768,7 @@ function resultOpinion(value, design, designReview, observations, timeline, same
     const basicIssue = opinionIssue(row, observations);
     const findings = linkedCheckFindings(design, designReview, checkId);
     const measured = basicIssue ? { code: basicIssue } : row.verdict === 'inconclusive' ? {} :
-      measuredOpinion(row, observations, timeline, plan, sameRecord, refs, findings);
+      measuredOpinion(row, observations, timeline, plan, sameRecord, refs, findings, navigation);
     if (measured.code) {
       const { exactCorroboration, ...details } = measured;
       if (exactCorroboration) exactCorroborations.set(checkId, exactCorroboration);
@@ -706,6 +786,7 @@ function resultOpinion(value, design, designReview, observations, timeline, same
     if (verdict === 'inconclusive') return { checkId, verdict, reason, evidenceIds };
     const data = measured.data.map(({ name, evidenceId, ref, value }) => ({ name, evidenceId, ref, ...(typeof value === 'boolean' ? { checked: value } : {}) }));
     const cited = new Set([...evidenceIds, ...data.map(binding => binding.evidenceId)]);
+    for (const evidenceId of measured.navigationEvidenceIds) cited.add(evidenceId);
     if (measured.submission) cited.add(measured.submission.afterEvidenceId);
     const readbackFields = measured.fromReadback && Array.isArray(row.readbackFields)
       ? row.readbackFields.map(({ name, field, reason }) => ({ name, ...refs.readbackFields.get(field), ...(isText(reason) ? { reason } : {}) }))
@@ -716,7 +797,8 @@ function resultOpinion(value, design, designReview, observations, timeline, same
     }
     return {
       checkId, verdict, reason, evidenceIds: [...cited], observation: measured.observation,
-      conditions: { status: conditions.status, reason: conditions.reason, data },
+      conditions: { status: conditions.status, reason: conditions.reason, data,
+        ...(measured.readContext ? { readContext: measured.readContext } : {}) },
       ...(measured.fromReadback && readbackFields ? { readbackFields } : {})
     };
   });
@@ -734,6 +816,7 @@ export async function reviewExecutionEvidence(context, ask) {
   const byId = new Map(observations.map(row => [row.id, row]));
   const actions = evidenceTimeline(execution, observations);
   const sameRecord = await recordEvidence(context, byId, actions);
+  const navigation = await readOnlyNavigation(context, byId, actions);
   const checkEvidence = new Map(execution.checks.map(check => [check.checkId,
     new Set(check.status === 'observed' ? check.evidenceIds.filter(id => byId.has(id)) : [])]));
   const plan = design.testCase;
@@ -757,12 +840,15 @@ export async function reviewExecutionEvidence(context, ask) {
       observations: observations.map(observation => ({ ...observation, handle: handles.get(observation.id) })),
       actions: actions.map(({ target, controlRole, ...action }) => action),
       submissions,
+      ...(navigation.size ? { readOnlyNavigation: [...navigation].map(([outcome, earlier]) => ({
+        outcome: handles.get(outcome), earlier: earlier.map(({ evidenceId, link }) => ({ snapshot: handles.get(evidenceId), link })),
+      })) } : {}),
       inputs: [...refs.inputs].map(([handle, { evidenceId, ref, ...entry }]) => ({ handle, snapshot: handles.get(evidenceId), ...entry })),
       checkEvidence: Object.fromEntries([...checkEvidence].map(([id, ids]) => [id, [...ids].map(id => handles.get(id))])),
       ...(plan.sameRecordLookup ? { sameRecord, sameRecordProof, readbackFields: [...refs.readbackFields].map(([handle, field]) => ({ handle, ...field })) } : {})
     }
   };
-  const validate = (value, requested) => resultOpinion(value, design, designReview, byId, actions, sameRecord, refs, requested);
+  const validate = (value, requested) => resultOpinion(value, design, designReview, byId, actions, sameRecord, refs, navigation, requested);
   const review = await ask('execution-review', input, validate);
   const definitive = new Set(['no_verified_readback_chain', 'unproven_expectation', 'unproven_legacy_response_expectation']);
   const retryable = review.issues.filter(issue => issue.checkId && !definitive.has(issue.code));
@@ -777,6 +863,11 @@ export async function reviewExecutionEvidence(context, ask) {
       }
       if (sameRecordProof && ['missing_input_bindings', 'missing_readback_fields'].includes(issue.code)) {
         return { ...issue, evidenceToCheck: 'Corroborate the original save with verified preSaveInputHandles and readbackFields. The issued reference is separate. Use only matched evidence and judge this check independently.' };
+      }
+      const check = plan.checks.find(check => check.id === issue.checkId);
+      if (navigation.size && check.evidenceScope === 'browser_observation'
+          && ['missing_read_context', 'unverified_read_context', 'unverified_read_outcome', 'read_context_outside_navigation', 'input_requires_trigger_snapshot'].includes(issue.code)) {
+        return { ...issue, evidenceToCheck: 'For an outcome in reviewData.readOnlyNavigation, use the selected link or an exact labeled field from its earlier snapshots in conditions.readContext. Leave conditions.data empty and give the measured page title or the exact outcome field label and value. For an actual input or submission, use its input handles. Return inconclusive if the originals do not establish the required context or outcome.' };
       }
       if (['input_requires_trigger_snapshot', 'pre_submit_form_not_established', 'input_outside_pre_submit_form'].includes(issue.code)) {
         return { ...issue, evidenceToCheck: 'Review the separate before and response handles in reviewData.submissions. For an explicitly frozen pre_submit_form check, use its verified before snapshot and I handles on that same snapshot. For a response check, bind the inputs on the snapshot before the triggering action. If neither supports the frozen expectation, return inconclusive.' };

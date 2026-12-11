@@ -4,7 +4,7 @@ import { digest, requireCurrentDesign } from '../../engine/contracts.mjs';
 import { caseParentId, caseSourceReferences, isCase } from './cases.mjs';
 import { RequestError, requiredText } from './errors.mjs';
 import { assertSourceAccess } from './knowledge.mjs';
-import { checkProofScope, needsReadbackJournal, observationScopeLabels, proofLimitLabels, readbackJournalId,
+import { checkProofScope, needsBrowserJournal, observationScopeLabels, proofLimitLabels, browserJournalId,
   readbackReviewDetails, readbackReviewText } from './review-details.mjs';
 import { savedArtifacts } from './workflow.mjs';
 
@@ -240,7 +240,7 @@ async function comparisonSide(project, run, store, projectKnowledge) {
   const artifactStates = new Map();
   const citedIds = new Set([...(execution?.checks ?? []), ...(review?.checks ?? [])].flatMap(item =>
     [...(item.evidenceIds ?? []), ...(item.blockedBy?.evidenceIds ?? [])]));
-  if (review?.checks?.some(check => needsReadbackJournal(design?.testCase, check))) citedIds.add(readbackJournalId);
+  if (review?.checks?.some(check => needsBrowserJournal(design?.testCase, check))) citedIds.add(browserJournalId);
   await Promise.all([...citedIds].map(async id => {
     const artifact = artifacts.get(id);
     let state = 'missing';
@@ -282,7 +282,7 @@ async function comparisonSide(project, run, store, projectKnowledge) {
     const reviewed = review?.checks?.find(({ checkId }) => checkId === check.id);
     const evidenceIds = [...new Set([...(observed?.evidenceIds ?? []), ...(reviewed?.evidenceIds ?? []),
       ...(observed?.blockedBy?.evidenceIds ?? [])])];
-    if (needsReadbackJournal(design.testCase, reviewed)) evidenceIds.push(readbackJournalId);
+    if (needsBrowserJournal(design.testCase, reviewed)) evidenceIds.push(browserJournalId);
     const evidence = evidenceIds.map(id => ({ id, state: artifactStates.get(id) ?? 'missing' }));
     const detail = reviewDetails.get(check.id);
     const { findings, limit, observationScope } = checkProofScope({ design, designReview, execution, check, review: reviewed, result: review });

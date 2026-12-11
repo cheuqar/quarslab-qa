@@ -1,12 +1,14 @@
 import { rejectedReadbackInputs } from '../../engine/execution.mjs';
 import { linkedCheckFindings } from '../../engine/contracts.mjs';
 
-export const readbackJournalId = 'execution-events';
+export const browserJournalId = 'execution-events';
 
 export const proofLimitLabels = Object.freeze({
   record_state_unproven: 'The available screens do not establish whether the record was saved. No authorized storage evidence is available.',
   legacy_response_limit: 'The original design review flagged an unresolved limitation. The response establishes what appeared on screen. Whether the record was saved remains unknown.',
   trigger_inputs_unproven: 'The field was visible, but the input that led to this result was not verified. Use a separate check for pre-submit values and compare screens from before and after submission to verify the result.',
+  read_context_unproven: 'The review could not verify which existing record was selected or whether the required context applied to the opened page. Check the earlier pages and recorded navigation.',
+  read_outcome_unproven: 'The measured page did not establish the title or the exact labeled field used in the review.',
 });
 
 export const observationScopeLabels = Object.freeze({
@@ -16,9 +18,9 @@ export const observationScopeLabels = Object.freeze({
   same_record_readback: 'Reopen the same record using the reference issued during this run.',
 });
 
-export function needsReadbackJournal(plan, review) {
-  return Boolean(plan?.sameRecordLookup && review &&
-    (review.readbackFields?.length || (review.verdict === 'pass' && plan.sameRecordLookup.readbackCheckId === review.checkId)));
+export function needsBrowserJournal(plan, review) {
+  return Boolean(review?.conditions?.readContext?.length || (plan?.sameRecordLookup && review &&
+    (review.readbackFields?.length || (review.verdict === 'pass' && plan.sameRecordLookup.readbackCheckId === review.checkId))));
 }
 
 export function checkProofScope({ design, designReview, execution, check, review, result }) {
@@ -28,6 +30,10 @@ export function checkProofScope({ design, designReview, execution, check, review
   const issue = result?.issues?.find(item => item.checkId === check.id)?.code;
   let limit = null;
   if (issue === 'input_requires_trigger_snapshot') limit = 'trigger_inputs_unproven';
+  if (['missing_read_context', 'unverified_read_context', 'read_context_outside_navigation'].includes(issue)) {
+    limit = 'read_context_unproven';
+  }
+  if (issue === 'unverified_read_outcome') limit = 'read_outcome_unproven';
   if (issue === 'unproven_legacy_response_expectation' || response && !check.evidenceScope && review?.verdict === 'pass'
       && findings.some(finding => finding.severity === 'advisory')) limit = 'legacy_response_limit';
   if (check.evidenceScope === 'record_absence' || findings.some(finding => finding.kind === 'unproven_expectation')) {

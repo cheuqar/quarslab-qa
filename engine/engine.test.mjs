@@ -321,6 +321,98 @@ function digestForBytes(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
+test('review binds an existing record through verified read-only navigation and exact visible roles', async t => {
+  const artifactDir = await mkdtemp(join(tmpdir(), 'qa-navigation-evidence-'));
+  t.after(() => rm(artifactDir, { recursive: true, force: true }));
+  await mkdir(join(artifactDir, 'browser'));
+  const origin = 'http://127.0.0.1:8888';
+  const index = origin + '/list';
+  const record = origin + '/record';
+  const letter = origin + '/letter';
+  const plan = { preconditions: ['Identify the record without entering any data.'],
+    testData: [{ name: 'recordReference', value: 'R-4' }, { name: 'accountOwner', value: 'Sample A' },
+      { name: 'recordContact', value: 'Sample A' }],
+    checks: [{ id: 'notice', evidenceScope: 'browser_observation' }] };
+  const authorization = { url: index, allowedActions: ['click'], allowWrites: false,
+    sitePolicy: { origin, readPaths: ['/list', '/record', '/letter'], readSubtrees: [] } };
+  const design = { runId: context.run.id, projectId: context.project.id, testCase: plan };
+  design.digest = digest(design);
+  const artifacts = [];
+  const observations = [];
+  async function artifact(id, bytes, mime = 'application/json') {
+    const item = { id, path: `browser/${id}.json`, sha256: digestForBytes(bytes), mime };
+    await writeFile(join(artifactDir, item.path), bytes);
+    artifacts.push(item);
+    return item;
+  }
+  for (const [indexNumber, [id, url, screenshot]] of [
+    ['one', index, { text: 'Records', controls: [{ name: 'R-4', role: 'link', ref: 'one:1' }] }],
+    ['two', record, { text: 'Owner and contact', controls: [{ name: 'Notice', role: 'link', ref: 'two:1' }],
+      recordFields: [{ label: 'Account owner', value: 'Sample B' }, { label: 'Record contact', value: 'Sample A' }] }],
+    ['three', letter, { text: 'Signed in as Sample B\nNotice recipient\nSample B', controls: [],
+      recordFields: [{ label: 'Notice recipient', value: 'Sample B' }] }],
+  ].entries()) {
+    const evidence = await artifact(id, JSON.stringify({ url, ...screenshot }));
+    observations.push({ id, sequence: indexNumber + 1, evidence });
+  }
+  const events = [
+    { kind: 'open', runId: context.run.id, url: index, allowWrites: false },
+    { kind: 'observation', evidenceId: 'one' },
+    { kind: 'action', type: 'click', target: 'one:1', status: 'performed' },
+    { kind: 'observation', evidenceId: 'two' },
+    { kind: 'action', type: 'click', target: 'two:1', status: 'performed' },
+    { kind: 'observation', evidenceId: 'three' },
+  ];
+  const journal = await artifact('execution-events', events.map((event, index) =>
+    JSON.stringify({ sequence: index + 1, ...event })).join('\n'), 'text/plain');
+  const actions = [['one', 'two', 3], ['two', 'three', 5]].map(([before, after, workerSequence]) => ({
+    beforeEvidenceId: before, afterEvidenceId: after, workerSequence, status: 'performed',
+    action: { type: 'click', target: `${before}:1` },
+  }));
+  const execution = { runId: context.run.id, projectId: context.project.id, designDigest: design.digest,
+    authorizationDigest: digest(authorization), artifacts, observations, actions, checks: [],
+    terminal: 'complete', closure: { status: 'closed' } };
+  const linked = { name: 'recordReference', snapshot: 'S1', source: 'selected_link' };
+  const contact = { name: 'recordContact', snapshot: 'S2', source: 'labeled_field', label: 'Record contact' };
+  async function review(proposed, { repair, changed = {}, verdict = 'pass', quote = 'Notice recipient\nSample B' } = {}) {
+    const model = testModel({ 'execution-review': ({ reviewData, correction }) => {
+      if (correction && repair) {
+        assert.equal(correction[0].code, 'missing_read_context');
+        assert.match(correction[0].evidenceToCheck, /earlier snapshots/);
+        assert.deepEqual(reviewData.readOnlyNavigation.at(-1), { outcome: 'S3',
+          earlier: [{ snapshot: 'S1', link: 'R-4' }, { snapshot: 'S2', link: 'Notice' }] });
+      }
+      return { checks: [{ checkId: 'notice', verdict, reason: 'Compare the notice recipient with the frozen criterion.',
+        evidenceIds: ['S3'], observation: { snapshot: 'S3', quote, source: 'labeled_field', label: 'Notice recipient' },
+        conditions: { status: 'confirmed', reason: 'Use the observed context before the notice opened.', data: [],
+          ...(correction && repair ? { readContext: repair } : proposed ? { readContext: proposed } : {}) } }], summary: 'Review' };
+    } });
+    const output = await createEngine({ model }).reviewExecution({ ...context, design, authorization, execution, artifactDir, ...changed });
+    assert.equal(output.status, 'ok', JSON.stringify(output.error));
+    return output.data;
+  }
+  const measured = await review(undefined, { repair: [linked, contact], verdict: 'fail' });
+  assert.equal(measured.verdict, 'fail', 'a measured difference stays a difference');
+  assert.deepEqual(measured.checks[0].conditions.readContext, [
+    { name: 'recordReference', evidenceId: 'one', source: 'selected_link', value: 'R-4' },
+    { name: 'recordContact', evidenceId: 'two', source: 'labeled_field', label: 'Record contact', value: 'Sample A' },
+  ]);
+  assert.deepEqual(measured.checks[0].evidenceIds, ['three', 'one', 'two']);
+  for (const invalid of [
+    { ...linked, snapshot: 'S3' }, { ...linked, snapshot: 'S2' },
+    { ...contact, name: 'accountOwner' }, { ...contact, name: 'accountOwner', label: 'Account owner' },
+  ]) {
+    const result = await review([invalid]);
+    assert.equal(result.verdict, 'inconclusive');
+    assert.equal(result.issues[0].code, 'unverified_read_context');
+  }
+  assert.equal((await review([linked], { changed: { authorization: { ...authorization, allowWrites: true } } }))
+    .issues[0].code, 'read_context_outside_navigation');
+  assert.equal((await review([linked], { quote: 'Sample B' })).issues[0].code, 'unverified_read_outcome');
+  await rm(join(artifactDir, journal.path));
+  assert.equal((await review([linked])).issues[0].code, 'read_context_outside_navigation');
+});
+
 test('an unknown effect causes a final read without replaying any action', async () => {
   const observed = [];
   const actions = [];

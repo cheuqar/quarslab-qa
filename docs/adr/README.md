@@ -170,6 +170,8 @@ A rejected expense raises different questions. The page can show that rejection 
 
 Reports include the applicable rules and the exact wording supporting each check. A post-save lookup rule alone leaves out whether the request qualified for a save. List both sets of citations and apply the same access and digest checks. Readers can check the reasons for a result and outstanding review findings. Show the results and changes first and keep the detailed basis available.
 
+For a check explicitly scoped to a browser observation, selecting an existing record can establish test context without entering form values. Use the verified worker log to connect the authorized read-only start page, performed link clicks and measured page. Bind a frozen context value to the exact link selected or to a unique matching labeled field on a prior page in that sequence. Identify the measured page title or exact labeled outcome on the selected page. Retain the prior observations and the worker log as proof dependencies. A sign-in name alone gives no evidence of a document field. Unavailable or contradictory context remains unresolved. Where a test exercises an actual input, submission or record readback, the existing evidence requirements apply.
+
 ## ADR-030 English for public project materials (accepted in P5)
 
 Use English across tracked and shipped project material, including interface and report text, documentation, examples, tests, comments, scripts, release notes, and public commit history. Preserve third-party notices as required. QA Hub continues to accept multilingual user input and source documents. Keep original citation text and source locations. Reopened historical evidence retains what was originally saved.

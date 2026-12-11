@@ -6,7 +6,7 @@ import { isCurrentSourceReader, sha256, sourceLines } from '../../knowledge/inde
 import { caseSourceReferences, isCase } from './cases.mjs';
 import { RequestError } from './errors.mjs';
 import { reportHtml, reportLabels } from './report-html.mjs';
-import { checkProofScope, needsReadbackJournal, readbackJournalId, readbackReviewDetails, readbackReviewText } from './review-details.mjs';
+import { checkProofScope, needsBrowserJournal, browserJournalId, readbackReviewDetails, readbackReviewText } from './review-details.mjs';
 import { savedArtifacts } from './workflow.mjs';
 
 const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/u;
@@ -93,7 +93,7 @@ function evidenceCatalog(run) {
     ...reviewed.flatMap(check => allCheckEvidence(null, check)),
     ...(run.reconciliations ?? []).flatMap(item => item.evidenceIds ?? []),
   ]);
-  if (reviewed.some(check => needsReadbackJournal(plan, check))) known.add(readbackJournalId);
+  if (reviewed.some(check => needsBrowserJournal(plan, check))) known.add(browserJournalId);
   const artifacts = new Map(savedArtifacts(run).map(artifact => [artifact.id, artifact]));
   return [...known].map((id, index) => {
     const artifact = artifacts.get(id);
@@ -101,7 +101,7 @@ function evidenceCatalog(run) {
       evidencePath.test(artifact.path) && hash.test(artifact.sha256 ?? '');
     const checkId = reviewed.find(item => item.observation?.id === id)?.checkId ??
       execution?.checks?.find(item => allCheckEvidence(item).includes(id))?.checkId;
-    return { id, label: id === readbackJournalId ? 'Submission and readback log for this run' : `Observation ${index + 1}`, handle: `O${index + 1}`, artifact, selectable,
+    return { id, label: id === browserJournalId ? 'Browser action log for this run' : `Observation ${index + 1}`, handle: `O${index + 1}`, artifact, selectable,
       checkTitle: planned.find(({ id }) => id === checkId)?.title };
   });
 }
@@ -226,7 +226,7 @@ function checkResult(check, { design, designReview, execution, review, evidence,
   const observed = execution?.checks?.find(item => item.checkId === check.id);
   const opinion = review?.checks?.find(item => item.checkId === check.id);
   const relevant = allCheckEvidence(observed, opinion);
-  if (needsReadbackJournal(design.testCase, opinion)) relevant.push(readbackJournalId);
+  if (needsBrowserJournal(design.testCase, opinion)) relevant.push(browserJournalId);
   const refs = relevant.map(id => evidence.get(id)?.record).filter(Boolean);
   const outcome = evidence.get(opinion?.observation?.id);
   const observationRef = outcome?.record;
