@@ -22,7 +22,7 @@ If either port is already in use, add `--port=3081 --demo-port=3083` to the star
 
 ### Use an existing OpenCode Go CLI session
 
-If you already have a Go subscription and a signed-in OpenCode CLI that supports `auth export`, you can use that session with the source launcher. Find the absolute path to the actual executable and get its SHA-256 with `shasum -a 256` on macOS or `Get-FileHash -Algorithm SHA256` in PowerShell. Save the path and the lowercase SHA-256 in a JSON file outside the checkout, in a directory accessible only to your account. On macOS, run `chmod 600` on that file. On Windows, use doubled backslashes in the JSON path, such as `C:\\Users\\you\\bin\\opencode.exe`.
+If you already have a Go subscription and a signed-in OpenCode CLI that supports `auth export`, you can use that session with the source launcher. Find the absolute path to the actual executable. If the command resolves to a symlink or shim, locate the underlying binary and use its path. Hash that executable with `shasum -a 256` on macOS or `Get-FileHash -Algorithm SHA256` in PowerShell. Save the path and the lowercase SHA-256 in a JSON file outside the checkout, in a directory accessible only to your account. On macOS, run `chmod 600` on that file. On Windows, use doubled backslashes in the JSON path, such as `C:\\Users\\you\\bin\\opencode.exe`.
 
 ```json
 {
@@ -31,7 +31,7 @@ If you already have a Go subscription and a signed-in OpenCode CLI that supports
 }
 ```
 
-Stop any running source session. Replace the example path below with the absolute path to your JSON file. Keep the quotes if the path contains spaces.
+Stop the running source session with Ctrl+C or `node personal/start-source.mjs stop`. Restart it with the same profile and port settings. Replace the example path below with the absolute path to your JSON file. Keep the quotes if the path contains spaces.
 
 ```sh
 node personal/start-source.mjs "--go-config=/absolute/path/to/go.json"
