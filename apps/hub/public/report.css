@@ -1,0 +1,4 @@
+.report-choices { display: grid; gap: .45rem; }
+.report-choices h3 { margin: .6rem 0 .1rem; }
+.report-preview { display: block; width: 100%; min-height: 480px; height: 62vh; border: 1px solid var(--line, #c8d7d9); background: #f2f6f6; }
+.report-downloads { display: flex; flex-wrap: wrap; gap: .75rem; margin: 1rem 0; }

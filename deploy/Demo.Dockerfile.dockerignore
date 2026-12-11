@@ -1,0 +1,6 @@
+**
+!examples/
+!examples/expenses/
+!examples/expenses/server.mjs
+!examples/expenses/style.css
+**/._*

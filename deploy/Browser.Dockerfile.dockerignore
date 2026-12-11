@@ -1,0 +1,7 @@
+**
+!workers/
+!workers/browser/
+!workers/browser/*.mjs
+!workers/browser/package.json
+!workers/browser/package-lock.json
+**/._*

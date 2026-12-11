@@ -1,0 +1,398 @@
+import { randomUUID } from 'node:crypto';
+import { checkEvidenceScopes, isText, citations, digest, parseModelJSON, requireContract, requireCurrentDesign,
+  StageError, strictSources, uniqueItems } from './contracts.mjs';
+import { boundaryData, requireBoundaryValue } from './boundary.mjs';
+import { systemPrompt } from './prompts.mjs';
+import { executeBrowser, reviewExecutionEvidence } from './execution.mjs';
+
+function questions(value) {
+  requireContract(Array.isArray(value) && value.every(isText), 'Expected a list of open questions.');
+  return value;
+}
+
+function groundedFindings(value, sourceMap) {
+  requireContract(Array.isArray(value), 'Expected a list of source-grounded findings.');
+  return value.map(row => {
+    requireContract(isText(row.statement), 'Each finding needs a statement.');
+    return { statement: row.statement, citations: citations(row.citations, sourceMap) };
+  });
+}
+
+function scenarioData(value) {
+  requireContract(isText(value.title) && isText(value.objective), 'The scenario needs a title and objective.');
+  return { title: value.title, objective: value.objective };
+}
+
+function caseData(value, sourceMap) {
+  if (Object.hasOwn(value, 'questions')) {
+    const unresolved = questions(value.questions);
+    if (unresolved.length) return { questions: unresolved };
+  }
+  requireContract(isText(value.title) && Array.isArray(value.preconditions) && value.preconditions.every(isText)
+    && Array.isArray(value.testData), 'The case needs a title, preconditions and test data.');
+  const testData = value.testData.map(row => {
+    requireContract(isText(row.name) && typeof row.value === 'string', 'Each test value needs a name and literal string.');
+    return { name: row.name, value: row.value };
+  });
+  requireContract(new Set(testData.map(row => row.name)).size === testData.length, 'Use each test-data name only once.');
+  const checks = uniqueItems(value.checks, row => {
+    requireContract(isText(row.id) && isText(row.title) && isText(row.expected), 'Each check needs a unique ID, title and expected outcome.');
+    requireContract(row.evidenceScope === undefined || checkEvidenceScopes.includes(row.evidenceScope),
+      'Each evidence scope must use a supported observation type.');
+    return { id: row.id, title: row.title, expected: row.expected, citations: citations(row.citations, sourceMap),
+      ...(row.evidenceScope ? { evidenceScope: row.evidenceScope } : {}) };
+  }, 'The case needs unique source-backed checks.');
+  return { title: value.title, preconditions: value.preconditions, testData, checks };
+}
+
+function planData(value, designCase) {
+  const dataByName = new Map(designCase.testData.map(({ name, value }) => [name, value]));
+  const dataReference = /\{\{data:([^{}\r\n]*)\}\}/g;
+  const steps = uniqueItems(value.steps, row => {
+    requireContract(isText(row.id) && isText(row.instruction), 'Each step needs a unique ID and instruction.');
+    requireContract(!row.instruction.replace(dataReference, '').includes('{{data:'),
+      'Use a complete {{data:EXACT NAME}} reference for each case input.');
+    const instruction = row.instruction.replace(dataReference, (_, name) => {
+      requireContract(dataByName.has(name), `The plan references unknown test data ${JSON.stringify(name)}. Use a supplied name.`);
+      return JSON.stringify(dataByName.get(name));
+    });
+    return { id: row.id, instruction };
+  }, 'Expected executable steps with unique IDs.');
+  requireContract(Array.isArray(value.checkSteps) && value.checkSteps.length === designCase.checks.length,
+    'The plan must map every check to an observation step exactly once.');
+  const validSteps = new Set(steps.map(step => step.id));
+  const checkSteps = new Map();
+  for (const { checkId, stepId } of value.checkSteps) {
+    requireContract(validSteps.has(stepId) && !checkSteps.has(checkId),
+      'The plan references an unknown step or repeats the same check.');
+    checkSteps.set(checkId, stepId);
+  }
+  const checks = designCase.checks.map(check => {
+    requireContract(checkSteps.has(check.id), 'The plan omitted a frozen check.');
+    return { ...check, stepId: checkSteps.get(check.id) };
+  });
+  const lookup = value.sameRecordLookup;
+  if (lookup === undefined || lookup === null) return { ...designCase, steps, checks };
+  const { saveCheckId, readbackCheckId, confirmationQuote } = lookup;
+  requireContract(isText(confirmationQuote) && confirmationQuote.length <= 160
+    && checkSteps.has(saveCheckId) && checkSteps.has(readbackCheckId)
+    && steps.findIndex(step => step.id === checkSteps.get(saveCheckId)) < steps.findIndex(step => step.id === checkSteps.get(readbackCheckId)),
+  'Same-record lookup needs distinct ordered save and readback checks and the expected visible confirmation wording.');
+  return { ...designCase, steps, checks, sameRecordLookup: { saveCheckId, readbackCheckId, confirmationQuote } };
+}
+
+function reviewData(value, design) {
+  requireContract(['proceed', 'revise', 'blocked'].includes(value.verdict) && Array.isArray(value.findings)
+    && isText(value.summary), 'The review needs a decision, findings and an explanation.');
+  const checks = new Set(design.testCase.checks.map(check => check.id));
+  const findings = value.findings.map(row => {
+    requireContract((row.checkId === undefined || checks.has(row.checkId)) && isText(row.issue)
+      && ['blocking', 'advisory'].includes(row.severity), 'A review finding does not match the supplied check or severity contract.');
+    requireContract(row.kind === undefined || row.kind === 'unproven_expectation', 'Unknown design review finding type.');
+    return { ...(row.checkId === undefined ? {} : { checkId: row.checkId }), issue: row.issue,
+      ...(row.kind ? { kind: row.kind } : {}), severity: row.kind ? 'blocking' : row.severity };
+  });
+  for (const { id, evidenceScope } of design.testCase.checks) {
+    if (evidenceScope === 'record_absence' && !findings.some(row => row.checkId === id && row.kind === 'unproven_expectation')) {
+      findings.push({ checkId: id, issue: 'Confirming that no record was stored requires an authoritative observation outside the current browser evidence.',
+        kind: 'unproven_expectation', severity: 'blocking' });
+    }
+  }
+  const scopeBlocked = findings.some(row => row.kind === 'unproven_expectation');
+  const verdict = value.verdict === 'proceed' && scopeBlocked ? 'revise' : value.verdict;
+  requireContract(verdict !== 'proceed' || findings.every(row => row.severity !== 'blocking'),
+    'A review with unresolved blocking findings cannot proceed.');
+  const summary = verdict !== value.verdict ? 'A frozen expectation needs evidence outside the approved observation scope. See the blocking findings.' : value.summary;
+  return { designDigest: design.digest, verdict, findings, summary };
+}
+
+function exactVersionedSources(design, supplied) {
+  const sourceMap = strictSources(supplied);
+  requireContract(digest([...sourceMap.values()]) === design.sourceInputDigest,
+    'The source excerpts provided for review differ from the frozen design inputs.');
+  return [...sourceMap.values()];
+}
+
+function sourceInputs(sources) {
+  return sources.map(({ upstream, evidence, ...input }) => input);
+}
+
+function fixedDesign(context, sources) {
+  return {
+    schema: 'astra-qa/design/1',
+    sourceInputDigest: digest(sources),
+    taskDigest: digest({ task: context.task, steering: context.steering ?? null }),
+    runId: context.run.id,
+    projectId: context.project.id,
+  };
+}
+
+function planCase(ask, designCase, boundaryCase) {
+  return ask('plan', {
+    ...(boundaryCase ? { boundaryCase } : {}),
+    designCase: {
+      ...designCase, testData: designCase.testData.map(({ name }) => ({ name })),
+      checks: designCase.checks.map(({ id, title, expected }) => ({ id, title, expected })),
+    },
+  }, value => planData(value, designCase));
+}
+
+function caseScenario(context, testCase, scenario) {
+  return context.steering?.boundaryCase ? { title: testCase.title, objective: context.task.scope } : scenario;
+}
+
+export function reviseStep(design, context, stepId, instruction) {
+  requireCurrentDesign(design);
+  const testCase = {
+    ...design.testCase,
+    steps: design.testCase.steps.map(step => step.id === stepId ? { ...step, instruction } : step),
+  };
+  const data = {
+    ...fixedDesign(context, context.sources), sourceKnowledge: design.sourceKnowledge,
+    scenario: caseScenario(context, testCase, design.scenario),
+    ...(design.boundary ? { boundary: design.boundary } : {}), testCase,
+  };
+  return { ...data, digest: digest(data) };
+}
+
+export function retainReviewedDesign(design, review, parent, run, sources) {
+  requireCurrentDesign(design);
+  requireContract(design.schema === 'astra-qa/design/1' && design.runId === parent.id
+    && design.projectId === parent.projectId && run.projectId === parent.projectId
+    && review?.designDigest === design.digest && review.verdict === 'proceed'
+    && Array.isArray(review.findings) && review.findings.every(({ severity }) => severity !== 'blocking')
+    && design.testCase?.checks.length, 'Only the original independently reviewed design can be retained.');
+  exactVersionedSources(design, sources);
+  const { digest: previousDigest, ...previous } = design;
+  const rebound = { ...previous, runId: run.id };
+  const data = { ...rebound, digest: digest(rebound) };
+  return { design: data, review: { ...review, designDigest: data.digest }, previousDigest };
+}
+
+export function createEngine({ model, browser } = {}) {
+  function stage(context, work) {
+    const calls = [];
+    const sessionIds = new Map();
+    function accountModel(pendingCall) {
+      context.onProgress?.({ calls: [...calls], pendingCall });
+    }
+    async function ask(role, input, validate, signal = context.signal, attempts = 2) {
+      const sessionId = sessionIds.get(role) ?? randomUUID();
+      sessionIds.set(role, sessionId);
+      const prompt = systemPrompt(role, Boolean(context.steering?.boundaryCase || context.design?.boundary));
+      const promptSha256 = digest(prompt);
+      const messages = [
+        { role: 'system', content: prompt },
+        { role: 'user', content: JSON.stringify(input) }
+      ];
+      let failure;
+      for (let attempt = 0; attempt < attempts; attempt++) {
+        signal?.throwIfAborted();
+        context.checkAuthority?.();
+        let result;
+        const pending = { role, sessionId, promptSha256, usageStatus: 'unknown', status: 'in_progress', startedAt: new Date().toISOString() };
+        accountModel(pending);
+        try {
+          result = await model.complete({ role, sessionId, messages, signal, checkAuthority: context.checkAuthority });
+        } catch (error) {
+          calls.push(error.receipt ? { ...error.receipt, promptSha256 } : { ...pending, status: 'interrupted' });
+          accountModel(null);
+          throw error;
+        }
+        const receipt = { ...result.receipt, promptSha256, outputSha256: digest(result.text) };
+        calls.push(receipt);
+        accountModel(null);
+        try {
+          return validate(parseModelJSON(result.text));
+        } catch (error) {
+          if (!(error instanceof StageError)) throw error;
+          failure = error;
+          receipt.outputError = { code: error.code, message: error.message };
+          messages.push(
+            { role: 'assistant', content: result.text },
+            { role: 'user', content: 'Correct the output using the original inputs and return the full JSON object. ' + error.message }
+          );
+        }
+      }
+      throw failure;
+    }
+    return (async () => {
+      try {
+        if (!model) throw new StageError('model_unavailable', 'No model is configured.', 'unavailable');
+        const result = await work(ask);
+        return { status: 'ok', data: result, calls };
+      } catch (error) {
+        const status = error.status ?? (error.receipt?.status === 'unavailable' ? 'unavailable' : 'failed');
+        return {
+          status, data: error.data ?? null, calls,
+          error: {
+            code: error.code ?? (context.signal?.aborted ? 'cancelled' : 'stage_failed'),
+            message: error.code ? error.message : context.signal?.aborted ? 'The run was cancelled.' : 'The stage could not complete.'
+          }
+        };
+      }
+    })();
+  }
+
+  return {
+    capabilities: () => ({ model: model ? 'configured' : 'unavailable', browser: browser ? 'configured' : 'unavailable' }),
+
+    research(context) {
+      return stage(context, async ask => {
+        const sourceMap = strictSources(context.sources);
+        return ask('research', {
+          ...context.task, sources: sourceInputs([...sourceMap.values()])
+        }, value => {
+          requireContract(isText(value.answer), 'The research answer is missing.');
+          const findings = groundedFindings(value.findings, sourceMap);
+          const conflicts = value.conflicts === undefined ? [] : groundedFindings(value.conflicts, sourceMap);
+          requireContract(conflicts.every(({ citations: refs }) => new Set(refs.map(ref => ref.documentId)).size > 1),
+            'Each source conflict must cite both distinct documents.');
+          return { answer: value.answer, findings, questions: questions(value.questions), ...(conflicts.length ? { conflicts } : {}) };
+        });
+      });
+    },
+
+    design(context) {
+      return stage(context, async ask => {
+        const sourceMap = strictSources(context.sources);
+        if (!sourceMap.size) {
+          throw new StageError('missing_sources', 'Select original source excerpts for the confirmed QA scope.', 'blocked');
+        }
+        const sources = [...sourceMap.values()];
+        const revision = context.steering?.revision;
+        const input = {
+          task: context.task, revisionRequest: revision?.request, sources: sourceInputs(sources),
+          decisions: context.steering?.decisions, boundaryCase: context.steering?.boundaryCase,
+          fixedTestInput: context.steering?.fixedTestInput,
+        };
+        const data = fixedDesign(context, sources);
+        try {
+          const sourceKnowledge = await ask('source-knowledge', input, value => ({
+            rules: groundedFindings(value.rules, sourceMap), questions: questions(value.questions)
+          }));
+          data.sourceKnowledge = sourceKnowledge;
+          if (!sourceKnowledge.rules.length || sourceKnowledge.questions.length) {
+            throw new StageError('unresolved_rule', 'The selected sources do not establish an expected outcome.', 'blocked');
+          }
+          const scenario = await ask('scenario', {
+            scope: context.task.scope, ruleStatements: sourceKnowledge.rules.map(rule => rule.statement),
+            ...(input.boundaryCase ? { boundaryCase: input.boundaryCase, confirmedStudyScope: context.task.confirmedStudyScope } : {}),
+          }, scenarioData);
+          data.scenario = scenario;
+          const designCase = await ask('case-data', {
+            ...input, sourceKnowledge, scenario, priorTestData: revision?.priorTestData
+          }, value => caseData(value, sourceMap));
+          if (designCase.questions) {
+            data.caseDataQuestions = designCase.questions;
+            throw new StageError('unresolved_test_data', 'The case needs clarification on its required test data.', 'blocked');
+          }
+          data.caseData = designCase;
+          if (input.fixedTestInput) requireBoundaryValue(designCase, input.fixedTestInput);
+          if (input.boundaryCase) {
+            requireBoundaryValue(designCase, input.boundaryCase);
+            data.boundary = input.boundaryCase;
+            data.scenario = caseScenario(context, designCase, scenario);
+          }
+          data.testCase = await planCase(ask, designCase, input.boundaryCase);
+        } catch (error) {
+          error.data = { ...data, partial: true };
+          throw error;
+        }
+        delete data.caseData;
+        return { ...data, digest: digest(data) };
+      });
+    },
+
+    designBoundary(context) {
+      return stage(context, async ask => {
+        const sourceMap = strictSources(context.sources);
+        const input = {
+          task: context.task, decisions: context.steering?.decisions,
+          sources: sourceInputs([...sourceMap.values()]),
+        };
+        const data = {};
+        try {
+          data.sourceKnowledge = await ask('source-knowledge', input, value => ({
+            rules: groundedFindings(value.rules, sourceMap), questions: questions(value.questions),
+          }));
+          if (!data.sourceKnowledge.rules.length || data.sourceKnowledge.questions.length) {
+            throw new StageError('unresolved_rule', 'The selected sources do not establish the applicable expectation.', 'blocked');
+          }
+          data.scenario = await ask('scenario', {
+            scope: context.task.scope, ruleStatements: data.sourceKnowledge.rules.map(rule => rule.statement),
+          }, scenarioData);
+          const prepared = await ask('boundary-cases', { ...input, ...data }, value => {
+            const unresolved = value.questions === undefined ? [] : questions(value.questions);
+            if (unresolved.length) return { questions: unresolved };
+            const boundary = boundaryData(value.boundary ?? {}, sourceMap);
+            requireContract(Array.isArray(value.cases) && value.cases.length === boundary.cases.length,
+              'Return three separate designs for below, equal and above.');
+            const cases = boundary.cases.map(({ position, value: fixed }) => {
+              const row = value.cases.find(entry => entry.position === position);
+              requireContract(row, `The ${position} case is missing.`);
+              const preparedCase = caseData(row, sourceMap);
+              requireContract(!preparedCase.questions, 'Return unresolved questions at the top level.');
+              requireBoundaryValue(preparedCase, { field: boundary.field, value: fixed });
+              return { position, caseData: preparedCase };
+            });
+            return { boundary, cases };
+          });
+          if (prepared.questions) {
+            data.caseDataQuestions = prepared.questions;
+            throw new StageError('unresolved_boundary', 'Clarify the threshold, admissible increment or applicable rule.', 'blocked');
+          }
+          return { ...data, ...prepared };
+        } catch (error) {
+          error.data = { ...data, partial: true };
+          throw error;
+        }
+      });
+    },
+
+    planBoundaryCase(context) {
+      return stage(context, async ask => {
+        const sources = [...strictSources(context.sources).values()];
+        const { sourceKnowledge, caseData } = context.prepared;
+        const boundary = context.steering.boundaryCase;
+        requireBoundaryValue(caseData, boundary);
+        const data = {
+          ...fixedDesign(context, sources), sourceKnowledge, scenario: caseScenario(context, caseData), boundary,
+          testCase: await planCase(ask, caseData, boundary),
+        };
+        return { ...data, digest: digest(data) };
+      });
+    },
+
+    reviewDesign(context) {
+      return stage(context, async ask => {
+        const { design } = context;
+        requireCurrentDesign(design);
+        requireContract(context.run.id === design.runId && context.project.id === design.projectId
+          && digest({ task: context.task, steering: context.steering ?? null }) === design.taskDigest,
+        'The saved design differs from the current approved run or scope.');
+        if (context.steering?.boundaryCase) requireBoundaryValue(design.testCase, context.steering.boundaryCase);
+        if (context.steering?.fixedTestInput) requireBoundaryValue(design.testCase, context.steering.fixedTestInput);
+        const revision = context.steering?.revision;
+        return ask('design-review', {
+          task: context.task, revisionRequest: revision?.request, priorTestData: revision?.priorTestData,
+          decisions: context.steering?.decisions, boundaryCase: context.steering?.boundaryCase,
+          fixedTestInput: context.steering?.fixedTestInput,
+          stepRevision: context.steering?.stepRevision,
+          sources: sourceInputs(exactVersionedSources(design, context.sources)), scenario: design.scenario, testCase: design.testCase
+        }, value => reviewData(value, design));
+      });
+    },
+
+    execute(context) {
+      return stage(context, async ask => {
+        if (!browser) throw new StageError('browser_unavailable', 'The browser worker is not configured.', 'unavailable');
+        return executeBrowser(context, browser, ask);
+      });
+    },
+
+    reviewExecution(context) {
+      return stage(context, async ask => reviewExecutionEvidence(context, ask));
+    }
+  };
+}

@@ -1,0 +1,28 @@
+services:
+  hub:
+    volumes:
+      - ../examples/expenses/browser-policy.json:/etc/astra-qa/browser-policy.json:ro
+
+  browser:
+    volumes:
+      - ../examples/expenses/browser-policy.json:/etc/astra-qa/browser-policy.json:ro
+
+  expense-demo:
+    build:
+      context: ..
+      dockerfile: deploy/Demo.Dockerfile
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - demo_data:/data
+    networks: [target]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+volumes:
+  demo_data: {}

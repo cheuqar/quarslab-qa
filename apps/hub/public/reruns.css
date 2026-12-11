@@ -1,0 +1,32 @@
+.rerun-sides {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.rerun-sides article {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rerun-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .65rem;
+  align-items: center;
+}
+
+.rerun-current {
+  border-inline-start: .18rem solid currentColor;
+  padding-inline-start: .75rem;
+}
+
+.rerun-cases .check {
+  margin-block-end: .25rem;
+}
+
+@media (max-width: 680px) {
+  .rerun-sides {
+    grid-template-columns: 1fr;
+  }
+}

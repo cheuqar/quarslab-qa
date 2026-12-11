@@ -1,0 +1,16 @@
+{
+  "name": "quarslab-qa",
+  "version": "0.1.0",
+  "license": "MPL-2.0",
+  "productName": "quarslab QA Personal Edition",
+  "projectOwner": "Eurybia Technology Limited",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "node apps/hub/start.mjs",
+    "test": "node --test apps/hub/test/*.test.mjs engine/*.test.mjs"
+  }
+}

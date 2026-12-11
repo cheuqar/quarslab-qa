@@ -1,0 +1,9 @@
+services:
+  hub:
+    environment:
+      ASTRA_OPENCODE_GO_API_KEY_FILE: /run/secrets/opencode_go
+    secrets: [opencode_go]
+
+secrets:
+  opencode_go:
+    file: ${ASTRA_OPENCODE_GO_SECRET_PATH:?Set ASTRA_OPENCODE_GO_SECRET_PATH to an approved OpenCode Go secret file}

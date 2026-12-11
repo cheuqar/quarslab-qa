@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>quarslab QA Hub</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/onboarding.css">
+  <link rel="stylesheet" href="/reruns.css">
+  <link rel="stylesheet" href="/report.css">
+  <script defer src="/onboarding.js"></script>
+  <script defer src="/cases.js"></script>
+  <script defer src="/reruns.js"></script>
+  <script defer src="/report.js"></script>
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to main content</a>
+  <header class="masthead">
+    <a class="brand" href="#">quarslab <span>QA Hub</span></a>
+    <button id="logout" class="quiet" type="button" hidden>Sign out</button>
+  </header>
+  <div class="workspace" id="workspace">
+    <aside class="rail" id="rail" hidden></aside>
+    <main id="main" tabindex="-1">
+      <p role="status">Connecting to QA Hub…</p>
+    </main>
+  </div>
+  <footer class="owner-credit">Project owner: Eurybia Technology Limited</footer>
+  <div id="notice" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

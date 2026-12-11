@@ -1,0 +1,10 @@
+{
+  "name": "@quarslab-qa/browser-worker",
+  "version": "0.1.0",
+  "license": "MPL-2.0",
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "node server.mjs" },
+  "engines": { "node": ">=22" },
+  "dependencies": { "playwright": "1.65.2" }
+}

@@ -1,0 +1,13 @@
+{
+  "targets": [
+    {
+      "origin": "http://expense-demo:8787",
+      "startPaths": ["/", "/expenses", "/expenses/new"],
+      "readPaths": ["/", "/expenses", "/style.css", "/expenses/find", "/expenses/lookup"],
+      "readSubtrees": [],
+      "writePaths": ["/expenses/save"],
+      "issuedReferencePath": "/expenses/lookup",
+      "recordVideo": true
+    }
+  ]
+}

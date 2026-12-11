@@ -1,0 +1,79 @@
+.onboarding-lead {
+  font-size: 1.12rem;
+  max-width: 39rem;
+}
+
+main:focus {
+  outline: none;
+}
+
+.site-scope > details {
+  width: 100%;
+}
+
+.scope-preview, .knowledge-picker {
+  width: 100%;
+}
+
+.scope-preview:empty {
+  display: none;
+}
+
+.scope-action, .picker-selection {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .25rem .9rem;
+  padding-block: .55rem;
+}
+
+.scope-action + .scope-action {
+  border-top: 1px solid var(--line);
+}
+
+.scope-action p {
+  margin-bottom: 0;
+}
+
+.knowledge-picker {
+  max-width: 49rem;
+  margin-block: 1rem;
+}
+
+.knowledge-picker > div > label {
+  margin-block: .65rem;
+}
+
+.knowledge-picker fieldset .check {
+  padding-block: .4rem;
+}
+
+.picker-pagination {
+  display: flex;
+  gap: .6rem;
+  margin-block: .55rem 1.25rem;
+}
+
+.picker-selection {
+  padding-block: 0;
+  overflow-wrap: anywhere;
+}
+
+.solo .login-help {
+  margin-top: 1.35rem;
+}
+
+.evidence-preview {
+  margin-bottom: 1rem;
+}
+
+.evidence-preview .media {
+  width: auto;
+  height: auto;
+  max-height: none;
+}
+
+.evidence-preview pre {
+  overflow-wrap: anywhere;
+}
