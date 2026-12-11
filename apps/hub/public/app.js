@@ -807,7 +807,7 @@ function renderConsole(base, run, project) {
 function renderUsage(run) {
   const operations = [...run.research.filter((turn) => !turn.inherited), ...(run.priorOperations ?? []),
     run.boundaryDesign, run.design, run.designReview, run.execution, run.executionReview].filter(Boolean)
-    .sort((left, right) => left.startedAt.localeCompare(right.startedAt));
+    .sort((left, right) => (left.startedAt ?? '').localeCompare(right.startedAt ?? ''));
   const stageLabel = {
     research: 'Research', boundaryDesign: 'Threshold case preparation', design: 'Design', designReview: 'Design review', execution: 'Execution', executionReview: 'Results review',
   };
