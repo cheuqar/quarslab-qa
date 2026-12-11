@@ -44,3 +44,5 @@ These installable skills suit teams that already work through a coding agent. Sp
 ## Try one case before choosing
 
 Pick a rule with a clear expected result and test it on a site you are authorized to use. Record the rule version, role, record and expected result before the run. Ask a colleague to reopen the result and identify the source, the correct record, what the browser observed and whether that evidence supports the verdict. Also check who can maintain the workflow once the rule changes and where documents and screenshots go when you use AI.
+
+The [Harbor Fern decision-letter benchmark](harbor-fern-qa-only-benchmark.md) gives you a case to replay. It includes a comparison of QA Hub and gstack `qa-only`, plus the test setup and evidence behind each result.
