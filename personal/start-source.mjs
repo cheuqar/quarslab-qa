@@ -142,9 +142,13 @@ async function prepare(cache, tree, files, pins) {
 
 async function launch(args, profile) {
   const command = args[0] === 'stop' ? args.shift() : 'start';
-  if (args.some(value => value !== '--no-open' && !/^--(?:demo-)?port=\d{1,5}$/u.test(value))
-      || (command === 'stop' && args.length)) {
-    throw new Error('Run node personal/start-source.mjs [--no-open] [--port=3080] [--demo-port=3082], or add stop with no options.');
+  const goOptions = args.filter(value => value.startsWith('--go-config='));
+  if (args.some(value => value !== '--no-open' && !/^--(?:demo-)?port=\d{1,5}$/u.test(value)
+      && !value.startsWith('--go-config=')) || goOptions.length > 1 || (command === 'stop' && args.length)) {
+    throw new Error('Run node personal/start-source.mjs [--no-open] [--port=3080] [--demo-port=3082] [--go-config=<absolute path>], or add stop with no options.');
+  }
+  if (goOptions.length && !isAbsolute(goOptions[0].slice('--go-config='.length))) {
+    throw new Error('Use an absolute path to your private OpenCode CLI settings with --go-config.');
   }
   process.env.QUARSLAB_QA_PROFILE = profile;
   delete process.env.QUARSLAB_QA_OPENCODE_CONFIG;

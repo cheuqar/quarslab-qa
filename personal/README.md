@@ -83,10 +83,7 @@ For protected flows, choose **Show verified observation** in the run console to 
 
 ## Try the claims lab
 
-1. Install Python 3.10 or later and download one participant ZIP from the [Harbor Fern Claims Lab v0.1.0 release](https://github.com/cheuqar/insurance-claims-qa-lab/releases/tag/v0.1.0). Extract it and follow the included README to start the local lab.
-2. Create a separate QA Hub project. Import the relevant PDFs and workbook listed in the lab’s materials index. With [Poppler configured](../docs/knowledge/native-source-reading.md#optional-pdf-readers), open **Confirm a PDF table row** and check a supported row about a role against both highlighted fragments on the original page. Save it and select the new knowledge version for research.
-3. To test a notice, first use the lab to prepare a synthetic claim and take it through a decision. Each fresh ZIP starts with an empty claims database. Record the claim reference and business date. In QA Hub, use **Preset account buttons (local practice site)** to verify one exact account and role. Grant only the exact pages needed for the read-only case.
-4. Connect a model, start research, review the case design and authorize the read-only run. Check the cited rule, observed account and notice evidence against the case. To resume, restart with the same lab database, QA Hub profile and local URLs. For a fresh exercise, use the lab’s `--db .lab/another-run.sqlite3` option and create a separate QA Hub project.
+Follow the [Harbor Fern Claims Lab walkthrough](../docs/harbor-fern-claims-lab.md) to install the fictional site, prepare a claim, confirm a role on the original PDF, and run a read-only Decision letter test with QA Hub.
 
 ## Rerun cases and share a report
 

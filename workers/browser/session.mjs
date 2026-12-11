@@ -47,17 +47,21 @@ function describeControl(node) {
   return control;
 }
 
-function visibleRecordFields() {
+function visibleRecordFields(includeHeadings = false) {
   function visible(node) {
     return node?.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && !node.closest('[aria-hidden="true"]');
   }
-  return Array.from(document.querySelectorAll('dl dt, tr th[scope="row"]')).flatMap(node => {
+  const recordFields = Array.from(document.querySelectorAll('dl dt, tr th[scope="row"]')).flatMap(node => {
     const value = node.nextElementSibling;
     const expectedTag = node.tagName === 'DT' ? 'DD' : 'TD';
     if (value?.tagName !== expectedTag || value.nextElementSibling?.tagName === expectedTag
         || node.previousElementSibling?.tagName === node.tagName || !visible(node) || !visible(value)) return [];
     return [{ label: node.innerText.trim(), value: value.innerText }];
   });
+  if (!includeHeadings) return recordFields;
+  const headings = [...document.querySelectorAll('h1, [role="heading"][aria-level="1"]')]
+    .filter(visible).map(node => node.innerText.trim().replace(/\s+/gu, ' '));
+  return { recordFields, headings };
 }
 
 function visiblePresetIdentity({ accountValue, role }) {
@@ -479,9 +483,11 @@ export class BrowserSession {
       this.controls.set(ref, { handle, state });
       controls.push({ ref, ...state });
     }
+    const documentOnly = !this.allowWrites && this.allowedActions.size === 0;
+    const documentFields = documentOnly ? await this.page.evaluate(visibleRecordFields, true)
+      : (this.allowSameRecordLookup || this.login ? { recordFields: await this.page.evaluate(visibleRecordFields) } : {});
     const observed = { url, title: await this.page.title(), text: await this.page.locator('body').innerText(), controls,
-      ...(this.preset ? { account: this.observedIdentity } : {}),
-      ...(this.allowSameRecordLookup || this.login ? { recordFields: await this.page.evaluate(visibleRecordFields) } : {}) };
+      ...(this.preset ? { account: this.observedIdentity } : {}), ...documentFields };
     if (this.login && this.containsCredential(observed)) {
       this.navigationIssue = 'sensitive_page';
       await this.forgetControls();

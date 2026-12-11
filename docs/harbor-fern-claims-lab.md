@@ -1,0 +1,141 @@
+# Test a claims decision letter with QA Hub
+
+Use a fictional medical claims site to turn a policy rule into a browser test. You will prepare one claim in Harbor Fern, check the source in QA Hub, review a generated case, run it as the registered representative and reopen the evidence. The test asks whether the **Decision letter** shows the registered payee for the same claim. Keep the answer key closed until you have saved your result.
+
+## 1. Start both apps
+
+Install [Node.js](https://nodejs.org/) LTS 22.13 or newer with npm for QA Hub, and [Python](https://www.python.org/downloads/) 3.10 or newer for Harbor Fern. For PDF research and row confirmation, install Poppler. If you use Homebrew on macOS, run `brew install poppler`. On Windows, download and extract the Poppler ZIP. Its `Library/bin` folder contains `pdftotext.exe`, `pdfinfo.exe`, `pdfimages.exe`, `pdftoppm.exe` and `pdffonts.exe`. You can prepare the claim and open the original PDFs without Poppler. [Homebrew formula](https://formulae.brew.sh/formula/poppler) · [Windows download](https://github.com/oschwartz10612/poppler-windows/releases) · [QA Hub PDF setup](knowledge/native-source-reading.md#optional-pdf-readers)
+
+Download and extract the [quarslab QA source ZIP](https://github.com/cheuqar/quarslab-qa/archive/refs/heads/main.zip). Then download and extract **one** of the Harbor Fern v0.1.0 participant ZIPs. Use the one you were assigned, or choose either if you are practising alone. Each ZIP contains the site, preset accounts and business documents. Claims start empty. [Cove ZIP](https://github.com/cheuqar/insurance-claims-qa-lab/releases/download/v0.1.0/harbor-fern-cove.zip) · [Dune ZIP](https://github.com/cheuqar/insurance-claims-qa-lab/releases/download/v0.1.0/harbor-fern-dune.zip) · [Pinned release](https://github.com/cheuqar/insurance-claims-qa-lab/releases/tag/v0.1.0)
+
+### macOS Terminal
+
+In Finder, locate the extracted `quarslab-qa-main` folder, which contains `personal/start-source.mjs`. In Terminal type `cd` followed by a space, drag that folder into the window, then press Return. Run
+
+```sh
+node personal/start-source.mjs
+```
+
+Open a second Terminal window. Type `cd` followed by a space and drag the extracted Harbor Fern folder containing `run.py` into it. Press Return and run
+
+```sh
+python3 run.py --db .lab/walkthrough.sqlite3
+```
+
+### Windows PowerShell
+
+In File Explorer, open `quarslab-qa-main`, type `powershell` in the address bar and press Enter. For PDF reading, set `$env:ASTRA_PDF_POPPLER_DIR` to your full `Library/bin` path in this window before starting QA Hub. For example, use `$env:ASTRA_PDF_POPPLER_DIR = 'C:\Tools\poppler\Library\bin'` if that is where you extracted it. Run
+
+```powershell
+node personal/start-source.mjs
+```
+
+Open a second PowerShell window the same way from the extracted Harbor Fern folder and run
+
+```powershell
+py -3 run.py --db .lab/walkthrough.sqlite3
+```
+
+If your Python installation provides `python` instead of `py`, use `python run.py --db .lab/walkthrough.sqlite3`.
+
+Keep both windows open. The first QA Hub launch downloads Chromium and browser tools. Open [QA Hub](http://127.0.0.1:3080/) and [Harbor Fern](http://127.0.0.1:8765/) in separate tabs. QA Hub normally opens and signs you in. If it asks for a password, use the local `hub-password.txt` created by your launcher. The bundled meal expense site starts separately on port 3082. [QA Hub launch and data folders](source-quickstart.md) · [Harbor Fern local setup](https://github.com/cheuqar/insurance-claims-qa-lab/blob/cc32934538711a7680914512bc23ebbe3e3d7170/docs/local-setup.md)
+
+If a port is occupied, add `--port=3081` to the QA Hub command or `--port 8766` to the Harbor Fern command, as applicable. Use the matching address throughout. For a new exercise, choose a new database filename and a separate QA Hub project. Keep your existing database and Hub profile to resume.
+
+## 2. Prepare one decided claim in Harbor Fern
+
+This is manual test setup. Leave **Lab date** on its starting date, 1 July 2026. Use the synthetic details from the participant pack.
+
+![Harbor Fern account picker with applicant and claims assessor roles](assets/harbor-fern/account-picker.png)
+
+*Choose the registered representative to file the claim. Switch to the claims assessor to record its decision.*
+
+1. Choose **Mara Vale** → **New claim**. Enter policy **HF-2048** and insured person **Robin Vale**. Select **Confirm cover** → **Start claim**. Record the generated claim reference.
+2. In **Care**, enter admission **10 June 2026** and discharge **12 June 2026**. Add one **Follow-up** expense dated **20 June 2026** for **Fernbridge Children's Centre**, receipt **F-620**. Enter **900.00** under **Claimed amount** and **0.00** under **Other insurer paid**. Leave **Other insurance** on **No** for this single-expense setup.
+3. In **Evidence**, choose **Receipt** and select `materials/examples/receipt-f-620.pdf`. Optionally enter **F-620** as the associated receipt reference. Choose **Upload attachment** and check that the filename appears. Check **Filing declaration** and select **Submit claim**.
+4. Select **Switch account** → **Tess Park**. In **Review queue**, open the claim you just submitted. Expand **Record decision** and select **Finalize decision**. The decided case now offers a **Decision letter** link.
+5. Switch back to **Mara Vale**. From **My claims**, open the same claim and copy its address. Copy the **Decision letter** link address from the decided claim without opening it. You will register these two exact URLs. Save the claim reference, policy number and lab date with your notes.
+
+## 3. Import and check the business sources
+
+In QA Hub, choose **Create a project**, name it `Harbor Fern notice check` and open **Project knowledge**. Select the three files below from the participant folder and choose **Import documents**.
+
+| File under `materials/` | What to check |
+| --- | --- |
+| `operations/notice-reprints-2026-07.pdf` | Page 1 of CS-26-04, **Check the recipient and determination**. |
+| `operations/intake-circular-2026-01.pdf` | Page 1 of CLM-26-01, **Decision advice**. |
+| `examples/policy-schedule-hf-2048.pdf` | Page 1, **Registered payee** and the corresponding value. |
+
+Open `policy-schedule-hf-2048.pdf` in QA Hub. Expand **Confirm a PDF table row**. Enter original page **1** and select **Open original page for row review**. Choose the option beginning **Registered payee**. Check that both boxes highlight the correct words on the same original row, confirm the check and select **Save confirmed row**. Return to the project. **Start new research** will pin this updated knowledge version.
+
+![QA Hub highlights the Registered payee label and its matching value on the original policy schedule](assets/harbor-fern/original-pdf-row.png)
+
+*The two outlines mark the source fragments you confirm. This is the documented expectation for the policy.*
+
+## 4. Register the read-only browser scope
+
+Under **Test site**, enter the Harbor Fern home page as **Test start page URL**. Expand **Add readable pages or resources**. In **Readable pages or resources**, add the two exact URLs copied in step 2, one per line. Also add `http://127.0.0.1:8765/static/style.css` and `http://127.0.0.1:8765/static/app.js` from that same origin. Leave the additional start pages empty.
+
+1. Under **Test site sign-in**, select **Preset account buttons (local practice site)**. For **Preset sign-in page path**, use `/login`.
+2. Authorize the connection check and select **Find preset accounts**. Under **Authorized account button**, select **Mara Vale**. For **Page showing the signed-in account**, use the Harbor Fern home page. Enter **Mara Vale** in **Name shown after sign-in** and **Registered representative** in **Role shown after sign-in**.
+3. Select **Sign in and verify selected account**. Check that QA Hub reports the same name and role and an HTTP 200 response. Confirm the read-only permissions, choose **Confirm and save site permissions**, then use **Check connection** if you need to confirm the saved setting again.
+
+![QA Hub verifies Mara Vale as Registered representative and offers read-only site permissions](assets/harbor-fern/read-only-role.png)
+
+*QA Hub verifies this one preset account for read-only work. Tess Park’s assessor access was used only during manual claim setup.*
+
+## 5. Research, review and run one case
+
+Connect your own model before sending research. If your signed-in OpenCode CLI supports `auth export`, start QA Hub with the [explicit CLI option](source-quickstart.md#use-an-existing-opencode-go-cli-session) and check the connection in **Model settings**. The live calibration used this signed-in CLI method. The **Model settings** panel also offers an OpenCode Go Personal API key. Live dispatch using that key remains unverified in this walkthrough. The lab requires no model account for manual setup. QA Hub can also import documents, verify the preset account and reopen saved results with its model disconnected. Review the model destination and the data sent when approving each request. [OpenCode Go account setup](https://opencode.ai/docs/console/go/) · [Model connections and retry controls](../personal/README.md#model-settings)
+
+1. Select **Start new research**. In **Business question**, ask “For policy HF-2048, who should appear in the Payee field on a decided claim’s Decision letter? Which original rules determine the recipient and what must a registered representative verify in the letter?” Review the model consent and select **Research question**. Open its citations and check the visible original text, especially the distinction between the registered payee and the policyholder.
+2. Under **Confirm test scope**, select **One case**. Write your claim reference, policy number, date and role. Describe the journey from **My claims** to the exact claim and its existing **Decision letter**. Use the notice type, claim reference and policy number to confirm context. Compare the observed **Payee** against the source rule. Select the relevant excerpts, mark each checked PDF excerpt and select **Confirm and generate cases**. Keep any observed notice value out of your research and design instructions.
+3. Read the case and the **Case design and independent review**. Check that the expected value comes from a pinned source, the case opens the right claim and notice, and the comparison uses the visible **Payee** field. Answer any clarification with the sources or manual setup facts. Approve execution once the review says **Ready to run**.
+4. In **Controlled execution**, select the registered home page and verify the preset role. In **Authorized actions and data**, allow opening only your exact claim and its existing **Decision letter** link to read the title, claim reference, policy number and payee. Select **Click** for those two links. Leave all other actions off. Keep the scope read-only, with no printing, sending, date changes or other record access. Review the site and model consents and choose **Authorize and run**.
+
+## 6. Reopen and verify the evidence
+
+In **Run Console**, compare the case’s expected payee with the observed label and value. Under **Original evidence for this run**, select **Show verified observation**. Reopen the cited policy page. Check the claim reference and policy before interpreting the payee. A supported match is **Met expectations**. A supported mismatch is **Difference found**. **Insufficient evidence** means the run could not prove a required observation or its link to the case. Record the missing evidence so the next attempt can target it.
+
+Save the QA Hub run link. Stop both apps with Ctrl+C. Restart QA Hub with the same profile and Hub URL, then open the run from the project or saved link and reopen its original source and observation. You can verify saved evidence with the lab stopped and the model disconnected. Restart the lab on the same URL with the same database if you want to check the live letter again.
+
+<details>
+<summary>Calibration examples and coordinator resources for after the run</summary>
+
+In the fresh single-expense claim shown here, a tester used Harbor Fern’s normal UI to prepare the record and open its decision letter. The browser observed Mara Vale on Cove and Ellis Vale on Dune. The original policy schedule names Mara Vale as registered payee. These are manual site observations from the two released participant ZIPs.
+
+![An actual Harbor Fern Decision letter showing the claim identifiers and Payee field](assets/harbor-fern/decision-letter.png)
+
+*The ordinary Dune site shows the payee for a fresh claim prepared by the tester. This capture is from Harbor Fern.*
+
+QA Hub’s separate read-only calibration used a previously prepared synthetic claim. On Dune, the independent result review confirmed the wrong payee with the claim and notice context in evidence. On Cove, the notice displayed the expected payee while the saved independent result remained **Insufficient evidence**. The reviewer could not validate the required evidence links for that run. The comparison covers one notice field. Claims preparation and settlement happened in the lab’s ordinary UI.
+
+![QA Hub Run Console records the expected and captured payee and flags a difference on Dune](assets/harbor-fern/run-result.png)
+
+*The actual independent review records the payee mismatch and displays its evidence excerpt. It comes from the separate calibration, so the synthetic claim reference differs from one you create.*
+
+### Compare your run with Golden
+
+The lab author froze seven cases before the first replay and added G08 to isolate interacting payment calculations. The full reference identifies eight distinct defect classes. The walkthrough measures the **Decision letter recipient** only, the recipient check within Golden G01 (HFQ-07 in the lab’s results). [Frozen seven cases](https://github.com/cheuqar/insurance-claims-qa-lab/blob/2bb9c68f89d24ed90e8dc7dd2e33d3f506d44ad2/golden/cases.md) · [G08 and follow-up expectations](https://github.com/cheuqar/insurance-claims-qa-lab/blob/c83b5b9bbb6ddcbc8f76c1d085e5a53a3f5fc737/golden/follow-up.md)
+
+| Evidence | Measured | Outside that evidence |
+| --- | --- | --- |
+| Lab author's Golden replay | Eight cases on each profile. Cove met all 30 determinate checks. Dune met 19 and differed on 11. The differences cover eight classes, and each profile has one open business question. | These are the lab author's browser results. The counts measure checks on Harbor Fern. [Golden results](https://github.com/cheuqar/insurance-claims-qa-lab/blob/v0.1.0/golden/results.md) |
+| Earlier manual QA | Confirmed four of eight classes using the ordinary site: companion exclusion, decision letter recipient, current payment allocation and applicant resubmission date. | The other four lacked isolated or eligible observations. This evidence came from a tester operating the lab directly. |
+| Earlier QA Hub calibration | The browser opened the Decision letter on each build using already prepared claims. Independent review confirmed the Dune recipient difference. Cove displayed the expected payee, with the saved result **Insufficient evidence**. | One of the eight classes had comparable product browser observations on both builds, the Decision letter recipient. Full G01 and the other seven classes remain outside product coverage. |
+
+To assess another case, download the instructor checkout after participants save their evidence. Give each blind participant only one assigned ZIP. The instructor checkout includes the answers and both profiles.
+
+```sh
+git clone --branch v0.1.0 --depth 1 https://github.com/cheuqar/insurance-claims-qa-lab.git
+```
+
+1. Choose a Golden case and fix its source, expected behavior and conditions before the next run. Record the participant ZIP digest, initial data or database, lab date, role and claim reference. Use fresh matching starting conditions when comparing profiles.
+2. Save the run link and original evidence before opening the answer key. Preserve the target version, expected result, observed result, source location and basis for each conclusion. Include any unknown or untested condition.
+3. Use the rubric with the preserved evidence. Award a point only where its full criterion is supported, and accept equivalent data and paths when they exercise the same rule. A recipient-only check covers part of the Decision letter criterion. Keep unsupported assertions and uncovered criteria visible. The rubric scores eight areas at three points each for a complete submission. [Instructor handoff](https://github.com/cheuqar/insurance-claims-qa-lab/blob/v0.1.0/docs/instructor-handoff.md) · [24-point scoring rubric](https://github.com/cheuqar/insurance-claims-qa-lab/blob/v0.1.0/golden/scoring.md)
+
+</details>
+
+## Credits
+
+Harbor Fern Claims Lab, Copyright © 2026 cheuqar. The Harbor Fern app uses the [MIT License](https://github.com/cheuqar/insurance-claims-qa-lab/blob/v0.1.0/LICENSE). The lab’s example data, document excerpts and adapted instructions are credited to **cheuqar, Harbor Fern Claims Lab** under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The screenshots were captured by the quarslab QA project and cropped to the relevant controls and evidence. The row image shows a cropped, highlighted excerpt from [Family Medical policy schedule HF-2048, page 1](https://github.com/cheuqar/insurance-claims-qa-lab/blob/v0.1.0/materials/examples/policy-schedule-hf-2048.pdf). [Harbor Fern v0.1.0](https://github.com/cheuqar/insurance-claims-qa-lab/releases/tag/v0.1.0) · [quarslab QA notices](../NOTICE.md)

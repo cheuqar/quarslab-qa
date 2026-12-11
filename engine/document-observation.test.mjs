@@ -1,0 +1,171 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { sitePolicy } from '../workers/browser/policy.mjs';
+import { digest } from './contracts.mjs';
+import { createEngine } from './index.mjs';
+
+const rule = 'The permit displays the assigned collection desk.';
+const locator = { startLine: 1, endLine: 1 };
+const checksum = value => createHash('sha256').update(value).digest('hex');
+const context = {
+  project: { id: 'practice' }, run: { id: 'read-permit', projectId: 'practice' },
+  sources: [{ id: 'S1', documentId: 'instructions', version: 1, title: 'Permit rules', text: rule, sha256: checksum(rule), locator }],
+  task: { question: 'Which desk does the permit display?', scope: 'Read the permit at its starting page only. No clicks or other actions.',
+    clarifications: [{ questions: ['Where was the issue status checked?'], answer: 'I confirmed issued status on the index during setup.' }] },
+};
+const citations = [{ id: 'S1', quote: rule, locator }];
+const outcome = { id: 'C1', title: 'Assigned desk', expected: 'Collection desk shows North Annex.', evidenceScope: 'browser_observation', citations };
+const caseData = { title: 'Read an issued permit', preconditions: [],
+  testData: [{ name: 'Permit number', value: 'P-217' }, { name: 'Site code', value: 'VEN-4' }], checks: [outcome],
+  documentObservation: { heading: 'Pickup permit', account: 'Training Squad', role: 'Member', outcomes: [{ checkId: 'C1', label: 'Collection desk' }] } };
+const origin = 'http://127.0.0.1:14818';
+const url = origin + '/permit';
+function author({ draft = caseData, instruction = 'On the starting page, confirm the heading, {{data:Permit number}} and {{data:Site code}}. Then read the exact Collection desk value.', review } = {}) {
+  const answers = {
+    'source-knowledge': { rules: [{ statement: rule, citations }], questions: [] },
+    scenario: { title: 'Issued pickup permit', objective: 'Check the visible collection desk.' },
+    'case-data': draft,
+    plan(input) {
+      assert.equal(input.scope, context.task.scope);
+      assert.deepEqual(input.clarifications, context.task.clarifications);
+      assert.deepEqual(input.designCase.documentObservation, draft.documentObservation);
+      return { steps: [{ id: 'P1', instruction }], checkSteps: [{ checkId: 'C1', stepId: 'P1' }] };
+    },
+    'design-review': review ?? { verdict: 'proceed', findings: [], summary: 'The permit itself provides the required subject and measured field.' },
+  };
+  return engine(answers);
+}
+
+function engine(answers, browser) {
+  return createEngine({ browser, model: {
+    async complete(request) {
+      const answer = answers[request.role];
+      assert.ok(answer, request.role);
+      const result = typeof answer === 'function' ? answer(JSON.parse(request.messages[1].content)) : answer;
+      return { text: JSON.stringify(result), receipt: { provider: 'fixture', role: request.role, sessionId: request.sessionId } };
+    },
+  } });
+}
+
+async function reviewDesign(engine, drafts = context) {
+  const designed = await engine.design(drafts);
+  assert.equal(designed.status, 'ok', JSON.stringify(designed.error));
+  const design = designed.data;
+  const reviewed = await engine.reviewDesign({ ...drafts, design });
+  assert.equal(reviewed.status, 'ok', JSON.stringify(reviewed.error));
+  return { design, designReview: reviewed.data };
+}
+
+test('stop an independently identified impossible setup recheck before admitting the browser', async (t) => {
+  const draft = { ...caseData, documentObservation: undefined, preconditions: ['Confirm the permit was issued on the previous index page.'] };
+  const instruction = 'Confirm the issued permit on the index before reading the displayed desk. Take no actions or navigation.';
+  const qa = author({ draft, instruction, review(input) {
+    assert.equal(input.testCase.steps[0].instruction, instruction);
+    assert.equal(input.task.scope, context.task.scope);
+    return { verdict: 'proceed', summary: 'Prior setup is unclear.', findings: [{ stepId: 'P1', kind: 'unproven_precondition',
+      severity: 'advisory', issue: 'The previous index is unavailable in this run. Treat confirmed issue status as setup and measure only the permit.' }] };
+  } });
+  const { design, designReview } = await reviewDesign(qa);
+  assert.equal(designReview.verdict, 'revise');
+  assert.equal(designReview.findings[0].severity, 'blocking');
+  assert.equal(designReview.findings[0].stepId, 'P1');
+  let opened = false;
+  const executed = await engine({}, { open() { opened = true; } }).execute({ ...context, design, designReview,
+    authorization: { runId: context.run.id, projectId: context.project.id, designDigest: design.digest,
+      url, allowWrites: false, allowedActions: [] }, artifactDir: tmpdir() });
+  assert.equal(executed.status, 'failed');
+  assert.equal(opened, false);
+  assert.deepEqual(executed.calls, []);
+});
+
+test('reject a measured outcome reused as a subject field during design', async (t) => {
+  const draft = { ...caseData, testData: [{ name: 'collectionDesk', value: 'North Annex' }] };
+  const result = await author({ draft }).design(context);
+  assert.equal(result.status, 'failed');
+  assert.match(result.error.message, /distinct labels/);
+});
+
+async function original(t, changes = {}) {
+  const qa = author();
+  const { design, designReview } = await reviewDesign(qa);
+  assert.equal(designReview.verdict, 'proceed');
+  const { run, project } = context;
+  const policy = sitePolicy({ origin, startPaths: ['/permit'], login: { mode: 'preset', path: '/sign-in', submitPath: '/sign-in/select',
+    button: 'Training Squad', identityPath: '/', accountValue: 'Training Squad', role: 'Member' } });
+  const authorization = { runId: run.id, projectId: project.id, designDigest: design.digest, url, allowWrites: false, allowedActions: [], sitePolicy: policy };
+  const artifactDir = await mkdtemp(join(tmpdir(), 'document-observation-'));
+  t.after(() => rm(artifactDir, { recursive: true, force: true }));
+  await mkdir(join(artifactDir, 'browser'));
+  const actual = changes.actual ?? 'North Annex';
+  const recordFields = [
+    ...caseData.testData.map(({ name, value }) => ({ label: name, value })), { label: 'Collection desk', value: actual },
+    { label: 'Applicant', value: 'North Annex' },
+  ];
+  const { fields = recordFields, headings = ['Pickup permit'], pageURL = url } = changes;
+  const body = { url: pageURL, title: 'Pickup permit | Test venue', headings, recordFields: fields, controls: [],
+    text: fields.map(({ label, value }) => `${label}\n${value}`).join('\n') };
+  async function artifact(id, name, mime, data) {
+    const path = 'browser/' + name;
+    await writeFile(join(artifactDir, path), data);
+    return { id, path, mime, sha256: checksum(data) };
+  }
+  const events = [
+    { kind: 'open', url, runId: run.id, allowWrites: false },
+    { kind: 'preset-sign-in', httpStatus: 303 },
+    { kind: 'identity-verified', account: changes.account ?? 'Training Squad', role: 'Member', url: origin + '/' },
+    ...(changes.action ? [{ kind: 'action', status: 'performed' }] : []),
+    { kind: 'observation', url: pageURL, evidenceId: 'doc' },
+    { kind: 'close', unknownWrite: false },
+  ];
+  const evidence = await artifact('doc', 'doc.json', 'application/json', JSON.stringify(body));
+  const journal = await artifact('execution-events', 'events.jsonl', 'application/x-ndjson',
+    events.map((entry, index) => JSON.stringify({ sequence: index + 1, ...entry })).join('\n') + '\n');
+  const execution = { runId: run.id, projectId: project.id, designDigest: design.digest, authorizationDigest: digest(authorization),
+    artifacts: [evidence, ...changes.missingJournal ? [] : [journal]], observations: [{ id: 'doc', sequence: 1, evidence }],
+    actions: [], checks: [{ checkId: 'C1', status: 'observed', observed: actual, evidenceIds: ['doc'] }], terminal: 'complete', closure: { status: 'closed' } };
+  return { ...context, artifactDir, design, designReview, authorization, execution };
+}
+
+test('only a verified starting document supports a separate labeled outcome', async t => {
+  const missingSubject = [{ label: 'Permit number', value: 'P-217' }, { label: 'Collection desk', value: 'North Annex' }];
+  const duplicateSubject = [...missingSubject, { label: 'Site code', value: 'VEN-4' }, { label: 'Site Code', value: 'VEN-4' }];
+  const wrongRole = [...missingSubject, { label: 'Other site code', value: 'VEN-4' }];
+  for (const [name, changes, wanted, code] of [
+    ['matching result', {}, 'pass'],
+    ['measured difference', { actual: 'South Annex' }, 'fail'],
+    ['missing subject field', { fields: missingSubject }, 'inconclusive', 'unverified_start_document'],
+    ['same value under another label', { fields: wrongRole }, 'inconclusive', 'unverified_start_document'],
+    ['ambiguous subject field', { fields: duplicateSubject }, 'inconclusive', 'unverified_start_document'],
+    ['wrong heading', { headings: ['Unrelated permit'] }, 'inconclusive', 'unverified_start_document'],
+    ['wrong measured field', { label: 'Applicant' }, 'inconclusive', 'unverified_read_outcome'],
+    ['wrong signed-in account', { account: 'Different Squad' }, 'inconclusive', 'unverified_start_document'],
+    ['missing original journal', { missingJournal: true }, 'inconclusive', 'unverified_start_document'],
+    ['different page URL', { pageURL: origin + '/other' }, 'inconclusive', 'unverified_start_document'],
+    ['a business action in the journal', { action: true }, 'inconclusive', 'unverified_start_document'],
+  ]) {
+    await t.test(name, async subtest => {
+      const input = await original(subtest, changes);
+      const label = changes.label ?? 'Collection desk';
+      const verdict = changes.actual ? 'fail' : 'pass';
+      const quote = `${label}\n${changes.actual ?? 'North Annex'}`;
+      const qa = engine({ 'execution-review': ({ reviewData }) => {
+        assert.equal(reviewData.documentObservation.verified, code !== 'unverified_start_document');
+        return { summary: 'Compare the displayed desk with the source.', checks: [{ checkId: 'C1', verdict, reason: 'Measured desk comparison.',
+          evidenceIds: ['S1'], observation: { snapshot: 'S1', source: 'labeled_field', label, quote },
+          conditions: { status: 'confirmed', reason: 'The same page shows its subject.', data: [] } }] };
+      } });
+      const result = await qa.reviewExecution(input);
+      assert.equal(result.status, 'ok', JSON.stringify(result.error));
+      assert.equal(result.data.verdict, wanted);
+      if (code) assert.equal(result.data.issues[0].code, code);
+      else {
+        assert.equal(result.data.checks[0].observation.quote, quote);
+        assert.deepEqual(result.data.checks[0].conditions.readContext.map(field => field.label), ['Permit number', 'Site code']);
+      }
+    });
+  }
+});

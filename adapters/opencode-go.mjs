@@ -20,7 +20,7 @@ class GoError extends Error {
 }
 
 // Extracted from the pinned Console authentication route in the Operator.
-async function requirePinnedExecutable(filename, sha256) {
+export async function verifyOpenCodeCli(filename, sha256) {
   if (!path.isAbsolute(filename ?? '') || !/^[a-f0-9]{64}$/.test(sha256 ?? '')
       || await realpath(filename) !== filename || !(await stat(filename)).isFile()
       || createHash('sha256').update(await readFile(filename)).digest('hex') !== sha256) {
@@ -31,9 +31,15 @@ async function requirePinnedExecutable(filename, sha256) {
 
 async function readConsoleCredential(filename, sha256) {
   try {
-    await requirePinnedExecutable(filename, sha256);
-    const { stdout } = await run(filename, ['auth', 'export', 'OpenCode Console'], {
-      encoding: 'utf8', timeout: 30_000, maxBuffer: 200_000
+    await verifyOpenCodeCli(filename, sha256);
+    const args = ['auth', 'export', 'OpenCode Console'];
+    const options = { encoding: 'utf8', timeout: 30_000, maxBuffer: 200_000 };
+    const { stdout } = await run(filename, [...args, '--standalone'], options).catch(error => {
+      // Older CLIs may accept auth export but reject this flag before reading credentials.
+      if (error.code === 1 && /^\s*(?:unrecognized|unknown) (?:flag|option|argument):\s+(?:--)?standalone\b/imu.test(error.stderr ?? '')) {
+        return run(filename, args, options);
+      }
+      throw error;
     });
     const rows = JSON.parse(stdout);
     const active = Array.isArray(rows) ? rows.filter(row => row.active === true) : [];

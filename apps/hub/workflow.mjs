@@ -4,7 +4,7 @@ import { findExcerpts, isCurrentSourceReader, isPdfSource, readSourceView, sha25
 import { actionTypes as browserActions, loginInput } from '../../workers/browser/policy.mjs';
 
 import { retainReviewedDesign, reviseStep } from '../../engine/index.mjs';
-import { StageError } from '../../engine/contracts.mjs';
+import { documentAdmission, StageError } from '../../engine/contracts.mjs';
 import { addDecisionSources, caseResearchSources, decisionInputs, decisionOptions, makeDecision, selectedDecisions, sourceKey, studyId } from './cases.mjs';
 import { RequestError, requiredText } from './errors.mjs';
 
@@ -778,6 +778,9 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
         ...(run.rerun?.mode === 'current' ? { expectedConfirmedAt: timestamp() } : {}),
         sitePolicy: policy, rationale, authorizedAt: timestamp(),
       };
+      if (design.testCase.documentObservation && !documentAdmission(authorization, design.testCase.documentObservation)) {
+        throw new RequestError(400, 'Choose the registered document page and the account named in this case. This case only observes the starting page.');
+      }
       run.authorization = authorization;
       run.active = 'execution';
       run.execution = beginOperation('execution', modelConsent);

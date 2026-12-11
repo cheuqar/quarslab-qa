@@ -8,6 +8,7 @@ export const proofLimitLabels = Object.freeze({
   legacy_response_limit: 'The original design review flagged an unresolved limitation. The response establishes what appeared on screen. Whether the record was saved remains unknown.',
   trigger_inputs_unproven: 'The field was visible, but the input that led to this result was not verified. Use a separate check for pre-submit values and compare screens from before and after submission to verify the result.',
   read_context_unproven: 'The review could not verify which existing record was selected or whether the required context applied to the opened page. Check the earlier pages and recorded navigation.',
+  start_document_unproven: 'The original observation and log did not verify the authorized starting document and its required identifying fields.',
   read_outcome_unproven: 'The measured page did not establish the title or the exact labeled field used in the review.',
 });
 
@@ -33,6 +34,7 @@ export function checkProofScope({ design, designReview, execution, check, review
   if (['missing_read_context', 'unverified_read_context', 'read_context_outside_navigation'].includes(issue)) {
     limit = 'read_context_unproven';
   }
+  if (issue === 'unverified_start_document') limit = 'start_document_unproven';
   if (issue === 'unverified_read_outcome') limit = 'read_outcome_unproven';
   if (issue === 'unproven_legacy_response_expectation' || response && !check.evidenceScope && review?.verdict === 'pass'
       && findings.some(finding => finding.severity === 'advisory')) limit = 'legacy_response_limit';

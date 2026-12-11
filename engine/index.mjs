@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { checkEvidenceScopes, isText, citations, digest, parseModelJSON, requireContract, requireCurrentDesign,
+import { checkEvidenceScopes, comparableFieldName, isText, citations, digest, parseModelJSON, requireContract, requireCurrentDesign,
   StageError, strictSources, uniqueItems } from './contracts.mjs';
 import { boundaryData, requireBoundaryValue } from './boundary.mjs';
 import { systemPrompt } from './prompts.mjs';
@@ -23,6 +23,27 @@ function scenarioData(value) {
   return { title: value.title, objective: value.objective };
 }
 
+function documentObservation(value, { preconditions, testData, checks }) {
+  if (value === undefined) return;
+  requireContract(isText(value?.heading) && Array.isArray(value.outcomes) && !preconditions.length
+    && testData.length && testData.every(({ value }) => isText(value))
+    && checks.every(check => check.evidenceScope === 'browser_observation'),
+  'Reading the starting document requires its heading, named subject fields and browser observations only. Keep other prerequisites outside this case.');
+  const checkIds = new Set(checks.map(check => check.id));
+  const labels = testData.map(({ name }) => comparableFieldName(name));
+  const outcomes = value.outcomes.map(row => {
+    requireContract(checkIds.delete(row?.checkId) && isText(row.label), 'Each document check needs one measured field label.');
+    labels.push(comparableFieldName(row.label));
+    return { checkId: row.checkId, label: row.label };
+  });
+  requireContract(!checkIds.size && labels.every(Boolean) && new Set(labels).size === labels.length,
+    'Name all document checks and use distinct labels for the subject and measured fields.');
+  const { heading, account, role } = value;
+  requireContract((account === undefined || isText(account)) && (role === undefined || isText(account) && isText(role)),
+    'A required document account needs a name before it can have a role.');
+  return { heading, outcomes, ...(account === undefined ? {} : { account }), ...(role === undefined ? {} : { role }) };
+}
+
 function caseData(value, sourceMap) {
   if (Object.hasOwn(value, 'questions')) {
     const unresolved = questions(value.questions);
@@ -42,7 +63,9 @@ function caseData(value, sourceMap) {
     return { id: row.id, title: row.title, expected: row.expected, citations: citations(row.citations, sourceMap),
       ...(row.evidenceScope ? { evidenceScope: row.evidenceScope } : {}) };
   }, 'The case needs unique source-backed checks.');
-  return { title: value.title, preconditions: value.preconditions, testData, checks };
+  const { title, preconditions } = value;
+  const reading = documentObservation(value.documentObservation, { preconditions, testData, checks });
+  return { title, preconditions, testData, checks, ...(reading ? { documentObservation: reading } : {}) };
 }
 
 function planData(value, designCase) {
@@ -74,7 +97,7 @@ function planData(value, designCase) {
   const lookup = value.sameRecordLookup;
   if (lookup === undefined || lookup === null) return { ...designCase, steps, checks };
   const { saveCheckId, readbackCheckId, confirmationQuote } = lookup;
-  requireContract(isText(confirmationQuote) && confirmationQuote.length <= 160
+  requireContract(!designCase.documentObservation && isText(confirmationQuote) && confirmationQuote.length <= 160
     && checkSteps.has(saveCheckId) && checkSteps.has(readbackCheckId)
     && steps.findIndex(step => step.id === checkSteps.get(saveCheckId)) < steps.findIndex(step => step.id === checkSteps.get(readbackCheckId)),
   'Same-record lookup needs distinct ordered save and readback checks and the expected visible confirmation wording.');
@@ -85,11 +108,13 @@ function reviewData(value, design) {
   requireContract(['proceed', 'revise', 'blocked'].includes(value.verdict) && Array.isArray(value.findings)
     && isText(value.summary), 'The review needs a decision, findings and an explanation.');
   const checks = new Set(design.testCase.checks.map(check => check.id));
+  const steps = new Set(design.testCase.steps.map(step => step.id));
   const findings = value.findings.map(row => {
     requireContract((row.checkId === undefined || checks.has(row.checkId)) && isText(row.issue)
-      && ['blocking', 'advisory'].includes(row.severity), 'A review finding does not match the supplied check or severity contract.');
-    requireContract(row.kind === undefined || row.kind === 'unproven_expectation', 'Unknown design review finding type.');
+      && (row.stepId === undefined || steps.has(row.stepId)) && ['blocking', 'advisory'].includes(row.severity), 'A review finding does not match the supplied check or severity contract.');
+    requireContract(row.kind === undefined || ['unproven_expectation', 'unproven_precondition'].includes(row.kind), 'Unknown design review finding type.');
     return { ...(row.checkId === undefined ? {} : { checkId: row.checkId }), issue: row.issue,
+      ...(row.stepId === undefined ? {} : { stepId: row.stepId }),
       ...(row.kind ? { kind: row.kind } : {}), severity: row.kind ? 'blocking' : row.severity };
   });
   for (const { id, evidenceScope } of design.testCase.checks) {
@@ -98,11 +123,11 @@ function reviewData(value, design) {
         kind: 'unproven_expectation', severity: 'blocking' });
     }
   }
-  const scopeBlocked = findings.some(row => row.kind === 'unproven_expectation');
+  const scopeBlocked = findings.some(row => row.kind);
   const verdict = value.verdict === 'proceed' && scopeBlocked ? 'revise' : value.verdict;
   requireContract(verdict !== 'proceed' || findings.every(row => row.severity !== 'blocking'),
     'A review with unresolved blocking findings cannot proceed.');
-  const summary = verdict !== value.verdict ? 'A frozen expectation needs evidence outside the approved observation scope. See the blocking findings.' : value.summary;
+  const summary = verdict !== value.verdict ? 'Revise this case before running it. A required condition or expected result lacks evidence for the approved scope.' : value.summary;
   return { designDigest: design.digest, verdict, findings, summary };
 }
 
@@ -127,8 +152,9 @@ function fixedDesign(context, sources) {
   };
 }
 
-function planCase(ask, designCase, boundaryCase) {
+function planCase(ask, designCase, task, boundaryCase) {
   return ask('plan', {
+    scope: task.scope, clarifications: task.clarifications,
     ...(boundaryCase ? { boundaryCase } : {}),
     designCase: {
       ...designCase, testData: designCase.testData.map(({ name }) => ({ name })),
@@ -294,7 +320,7 @@ export function createEngine({ model, browser } = {}) {
             data.boundary = input.boundaryCase;
             data.scenario = caseScenario(context, designCase, scenario);
           }
-          data.testCase = await planCase(ask, designCase, input.boundaryCase);
+          data.testCase = await planCase(ask, designCase, context.task, input.boundaryCase);
         } catch (error) {
           error.data = { ...data, partial: true };
           throw error;
@@ -358,7 +384,7 @@ export function createEngine({ model, browser } = {}) {
         requireBoundaryValue(caseData, boundary);
         const data = {
           ...fixedDesign(context, sources), sourceKnowledge, scenario: caseScenario(context, caseData), boundary,
-          testCase: await planCase(ask, caseData, boundary),
+          testCase: await planCase(ask, caseData, context.task, boundary),
         };
         return { ...data, digest: digest(data) };
       });

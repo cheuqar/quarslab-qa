@@ -18,6 +18,8 @@ The browser deployment includes a modified [Playwright v1.65.2 seccomp profile](
 
 The example policies and sites use synthetic expense and workshop lending data.
 
+The [Harbor Fern walkthrough](docs/harbor-fern-claims-lab.md) references **cheuqar, Harbor Fern Claims Lab**, Copyright © 2026 cheuqar. The referenced lab application uses the [MIT License](https://github.com/cheuqar/insurance-claims-qa-lab/blob/v0.1.0/LICENSE). The lab’s fictional claims content, including the participant examples, PDF excerpt, and lab content visible in the walkthrough screenshots, uses [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The quarslab QA project captured and cropped the screenshots, highlighted the matching PDF fragments in QA Hub and adapted the participant setup instructions. [Upstream release](https://github.com/cheuqar/insurance-claims-qa-lab/releases/tag/v0.1.0)
+
 ## Dependencies obtained at install or build time
 
 The source preview contains dependency manifests and build recipes. Node.js, Playwright's npm packages and Chromium, container base images, operating-system packages, and optional document readers come from their respective upstream distributions. Each dependency retains its own license and notices. For a personal archive, see `runtime/release.json` for bundled components, versions, source references and digests.

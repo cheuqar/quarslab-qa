@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { createHttpModel } from '../../../adapters/http-responses.mjs';
 import { createGoModel } from '../../../adapters/opencode-go.mjs';
 import { createEngine } from '../../../engine/index.mjs';
@@ -23,6 +27,15 @@ const fullUsage = { input_tokens: 8, output_tokens: 3, total_tokens: 11 };
 const responseEvent = (response, type = 'response.completed') => ({ type, response });
 const terminal = (output, usage = fullUsage) => responseEvent({ model, status: 'completed', output, usage });
 const frame = value => 'data: ' + JSON.stringify(value) + '\n\n';
+
+test('source launch requires exactly one absolute Go settings path and plain stop', async () => {
+  const start = fileURLToPath(new URL('../../../personal/start-source.mjs', import.meta.url));
+  const path = '--go-config=' + join(tmpdir(), 'go settings.json');
+  const run = (...args) => promisify(execFile)(process.execPath, [start, ...args]);
+  await assert.rejects(run('--go-config=go.json'), /Use an absolute path to your private OpenCode CLI settings/u);
+  await assert.rejects(run(path, path), /or add stop with no options/u);
+  await assert.rejects(run('stop', path), /or add stop with no options/u);
+});
 
 async function serverAt(t, handler) {
   const server = createServer(handler);
@@ -174,6 +187,42 @@ test('Go still requires a matching model, eligible subscription and zero balance
   response = new Response('limited', { status: 429 });
   await assert.rejects(adapter.complete(call), error => error.code === 'go_limited');
   assert.equal(fetchMock.mock.callCount(), 6);
+});
+
+test('uses a standalone Console export and only retries an explicitly unsupported flag', { skip: process.platform === 'win32' }, async (t) => {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), 'qa-go-cli-')));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const cli = join(directory, 'opencode');
+  const log = join(directory, 'attempts');
+  const fetchMock = t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    assert.equal(options.headers.authorization, 'Bearer ' + key);
+    return new Response(frame(responseEvent({
+      model: 'deepseek-v4.1-flash', status: 'completed', output: textOutput('result'),
+      usage: { ...fullUsage, opencode: { billing_source: 'go' }, cost: 0 },
+    })));
+  });
+  const exportCredential = `printf '%s\\n' '[{"active":true,"value":{"type":"oauth","access":"${key}","expires":9000000000000}}]'`;
+  for (const [mode, failure, attempts] of [
+    ['standalone', '', '--standalone\n'],
+    ['legacy', 'Unrecognized flag: --standalone in command opencode auth export', '--standalone\n\n'],
+    ['denied', 'Console credential unavailable', '--standalone\n'],
+  ]) {
+    await writeFile(log, '');
+    const script = ['#!/bin/sh', 'printf \'%s\\n\' "$4" >> "$(dirname "$0")/attempts"',
+      ...(failure ? [`if [ "$4" = --standalone ]; then echo '${failure}' >&2; exit 1; fi`] : []), exportCredential].join('\n');
+    await writeFile(cli, script, { mode: 0o700 });
+    const adapter = createGoModel({ cli, cliSha256: createHash('sha256').update(script).digest('hex') });
+    if (mode === 'denied') {
+      await assert.rejects(adapter.complete(call), error => error.code === 'credential_unavailable' &&
+        error.receipt.usageStatus === 'not_sent' && !JSON.stringify(error.receipt).includes(key));
+    } else {
+      const result = await adapter.complete(call);
+      assert.equal(result.receipt.costStatus, 'verified_subscription');
+      assert.ok(!JSON.stringify(result.receipt).includes(key));
+    }
+    assert.equal(await readFile(log, 'utf8'), attempts);
+  }
+  assert.equal(fetchMock.mock.callCount(), 2);
 });
 
 test('requires authenticated settings and current action consent, then reopens saved usage with the model disabled', async (t) => {

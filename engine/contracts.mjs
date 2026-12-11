@@ -16,6 +16,19 @@ export function isText(value) {
   return typeof value === 'string' && Boolean(value.trim());
 }
 
+export const comparableFieldName = name => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+
+export function documentAdmission(authorization, document) {
+  const { url, sitePolicy, allowWrites, allowedActions } = authorization ?? {};
+  if (allowWrites !== false || !Array.isArray(allowedActions) || allowedActions.length || !sitePolicy) return false;
+  if (!URL.canParse(url)) return false;
+  const start = new URL(url);
+  const login = sitePolicy.login;
+  return start.origin === sitePolicy.origin && sitePolicy.startPaths?.includes(start.pathname)
+    && (document.account === undefined || login?.accountValue === document.account)
+    && (document.role === undefined || login?.role === document.role);
+}
+
 export const checkEvidenceScopes = Object.freeze([
   'browser_observation', 'pre_submit_form', 'same_record_readback', 'record_absence',
 ]);

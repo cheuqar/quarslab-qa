@@ -20,6 +20,25 @@ The launcher stores its private profile in `~/Library/Application Support/quarsl
 
 If either port is already in use, add `--port=3081 --demo-port=3083` to the start command. Use the original Hub URL and practice site origin to reopen existing work.
 
+### Use an existing OpenCode Go CLI session
+
+If you already have a Go subscription and a signed-in OpenCode CLI that supports `auth export`, you can use that session with the source launcher. Find the absolute path to the actual executable and get its SHA-256 with `shasum -a 256` on macOS or `Get-FileHash -Algorithm SHA256` in PowerShell. Save the path and the lowercase SHA-256 in a JSON file outside the checkout, in a directory accessible only to your account. On macOS, run `chmod 600` on that file. On Windows, use doubled backslashes in the JSON path, such as `C:\\Users\\you\\bin\\opencode.exe`.
+
+```json
+{
+  "cli": "/absolute/path/to/the/opencode/executable",
+  "sha256": "paste the lowercase SHA-256 checksum here"
+}
+```
+
+Stop any running source session. Replace the example path below with the absolute path to your JSON file. Keep the quotes if the path contains spaces.
+
+```sh
+node personal/start-source.mjs "--go-config=/absolute/path/to/go.json"
+```
+
+The launcher verifies the executable locally. In **Model settings**, check the model and its destination. QA Hub uses the existing Console sign-in when you approve the first request. Keep the settings file private and leave credentials in the CLI. After an executable update, verify its new checksum before starting again. To start without the CLI connection, stop QA Hub and run the plain start command.
+
 ## Manual setup
 
 Use these steps if you want to run the Hub on its own or manage all three processes directly. Run commands from the repository root in Terminal on macOS or PowerShell on Windows.

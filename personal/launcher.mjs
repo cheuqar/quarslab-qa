@@ -8,6 +8,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { verifyOpenCodeCli } from '../adapters/opencode-go.mjs';
 
 const bundle = fileURLToPath(new URL('../', import.meta.url));
 const windows = process.platform === 'win32';
@@ -165,11 +166,10 @@ async function weKnoraEnvironment() {
   return environment;
 }
 
-async function openCodeEnvironment() {
-  const filename = process.env.QUARSLAB_QA_OPENCODE_CONFIG;
+async function openCodeEnvironment(filename) {
   if (!filename) return {};
-  if (!isAbsolute(filename)) fail('QUARSLAB_QA_OPENCODE_CONFIG must be an absolute path.');
-  const file = await lstat(filename);
+  if (!isAbsolute(filename)) fail('Use an absolute path to your private OpenCode CLI settings.');
+  const file = await lstat(filename).catch(() => fail('Could not find or access the OpenCode CLI settings file.'));
   if (!file.isFile() || (process.getuid && (file.uid !== process.getuid() || (file.mode & 0o077) !== 0))) {
     fail('Only the current user may read the OpenCode CLI settings file.');
   }
@@ -180,8 +180,13 @@ async function openCodeEnvironment() {
     fail('The OpenCode CLI settings could not be read.');
   }
   if (typeof settings?.cli !== 'string' || !isAbsolute(settings.cli) ||
-      !/^[a-f0-9]{64}$/u.test(settings.sha256) || Object.keys(settings).length !== 2) {
+      typeof settings.sha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(settings.sha256) || Object.keys(settings).length !== 2) {
     fail('Provide the verified OpenCode CLI executable as an absolute path and SHA-256 checksum.');
+  }
+  try {
+    await verifyOpenCodeCli(settings.cli, settings.sha256);
+  } catch {
+    fail('The OpenCode CLI executable is unavailable or differs from its SHA-256 pin. Check the actual executable path and checksum.');
   }
   return { ASTRA_OPENCODE_CLI: settings.cli, ASTRA_OPENCODE_CLI_SHA256: settings.sha256 };
 }
@@ -257,7 +262,7 @@ async function createPassword(file) {
   }
 }
 
-async function start(profile, filename, port, demoPort) {
+async function start(profile, filename, port, demoPort, goConfig) {
   const release = JSON.parse(await readFile(join(bundle, 'runtime', 'release.json'), 'utf8'));
   if (release.platform !== process.platform + '-' + process.arch || 'v' + release.node !== process.version) {
     fail('Open quarslab QA from the original bundle for your operating system and processor.');
@@ -271,6 +276,7 @@ async function start(profile, filename, port, demoPort) {
     if (!info.hub) fail('quarslab QA is starting. Give it a moment.');
     if (!info.tree || info.tree !== release.tree) fail('Another version is using this profile. Run Stop QA before opening the new version.');
     if (options.includes('--demo') && !info.demo) fail('Run Stop QA before opening Start QA Demo.');
+    if (goConfig !== undefined) fail('This profile is already running. Run Stop QA before starting with --go-config.');
     await publish(info, async () => {
       const response = await askController(status, '/open', 'POST');
       if (!response.ok) fail('Automatic sign-in is unavailable.');
@@ -282,7 +288,7 @@ async function start(profile, filename, port, demoPort) {
   const browserPath = join(bundle, 'runtime', 'browsers');
   await access(join(browserPath, 'chromium_headless_shell-' + release.chromeRevision), constants.R_OK);
   const knowledgeEnvironment = await weKnoraEnvironment();
-  const modelEnvironment = await openCodeEnvironment();
+  const modelEnvironment = await openCodeEnvironment(goConfig ?? process.env.QUARSLAB_QA_OPENCODE_CONFIG);
 
   const children = [];
   const key = randomBytes(32).toString('hex');
@@ -414,9 +420,14 @@ async function start(profile, filename, port, demoPort) {
 }
 
 async function main() {
-  if (!['start', 'stop'].includes(command) || options.some(value => !['--demo', '--no-open'].includes(value) && !/^--(?:demo-)?port=\d{1,5}$/u.test(value))) {
-    fail('Usage: Start QA [--demo] [--no-open] [--port=3080] [--demo-port=3082] or Stop QA.');
+  const goOptions = options.filter(value => value.startsWith('--go-config='));
+  const goConfig = goOptions[0]?.slice('--go-config='.length);
+  if (!['start', 'stop'].includes(command) || goOptions.length > 1 || (command === 'stop' && goOptions.length)
+      || options.some(value => !['--demo', '--no-open'].includes(value) && !/^--(?:demo-)?port=\d{1,5}$/u.test(value)
+        && !value.startsWith('--go-config='))) {
+    fail('Usage: Start QA [--demo] [--no-open] [--port=3080] [--demo-port=3082] [--go-config=<absolute path>] or Stop QA.');
   }
+  if (goConfig !== undefined && !isAbsolute(goConfig)) fail('Use an absolute path to your private OpenCode CLI settings.');
   const port = Number(options.find(value => value.startsWith('--port='))?.slice('--port='.length) ?? 3080);
   const demoPort = Number(options.find(value => value.startsWith('--demo-port='))?.slice('--demo-port='.length) ?? 3082);
   if (!Number.isInteger(port) || port < 1024 || port > 65535) fail('Choose a QA Hub port between 1024 and 65535.');
@@ -434,7 +445,7 @@ async function main() {
   }
   const filename = join(profile, 'running.json');
   if (command === 'stop') await stop(filename);
-  else await start(profile, filename, port, demoPort);
+  else await start(profile, filename, port, demoPort, goConfig);
 }
 
 main().catch(error => {

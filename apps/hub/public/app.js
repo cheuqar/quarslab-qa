@@ -579,6 +579,7 @@ function renderDesign(project, run) {
   const design = run.design?.result?.data;
   const review = run.designReview?.result?.data;
   const boundary = run.caseGroup;
+  const documentObservation = design?.testCase?.documentObservation;
   return section('Case design and independent review',
     boundary ? [p('Test value for this case', 'meta'),
       p(`${boundaryLabels[boundary.position]} · ${boundary.field} = ${boundary.value}`, 'message'),
@@ -613,8 +614,9 @@ function renderDesign(project, run) {
     design?.testCase ? [
       el('h3', {}, design.testCase.title), p(design.scenario.objective, 'message'),
       details('Preconditions, test data and steps',
-        el('h4', {}, 'Preconditions'), list(design.testCase.preconditions),
-        el('h4', {}, 'Test data'), list(design.testCase.testData.map(({ name, value }) => `${name} = ${value}`)),
+        documentObservation ? p(`Read the starting document headed “${documentObservation.heading}”.`, 'meta')
+          : [el('h4', {}, 'Preconditions'), list(design.testCase.preconditions)],
+        el('h4', {}, documentObservation ? 'Fields that identify the document' : 'Test data'), list(design.testCase.testData.map(({ name, value }) => `${name} = ${value}`)),
         el('h4', {}, 'Steps'), el('ol', {}, design.testCase.steps.map((step) => el('li', {}, step.instruction)))),
       el('h3', {}, 'Checks and expected results'),
       design.testCase.checks.map((check) => el('article', { class: 'check-detail' },
@@ -698,6 +700,7 @@ function renderAuthorization(base, status, run, project) {
   const { pages } = project.browserSite;
   if (!pages.length) return section('Controlled execution', p('Return to the project and register a test site first.', 'status problem'));
   const selection = siteOptions(pages);
+  const documentObservation = run.design.result.data.testCase.documentObservation;
   const input = selection.querySelector('select');
   const writeScope = p('', 'meta');
   const enableWrites = checkbox('Allow saving test data within the scope above.', 'allowWrites');
@@ -731,11 +734,11 @@ function renderAuthorization(base, status, run, project) {
       selection,
       loginControls,
       field('Target version or build number (optional)', 'targetBuild', { maxlength: '120', placeholder: 'For example, beta-12' }),
-      field('Authorized actions and data', 'purpose', { required: '', maxlength: '3000', placeholder: 'For example, work only on a new draft created during this run' }, 'textarea'),
-      el('fieldset', {}, el('legend', {}, 'Allowed browser actions'),
-        Object.entries(modelActions).map(([action, label]) => checkbox(label, 'actions', { value: action }))),
-      writeScope,
-      enableWrites,
+      field('Authorized actions and data', 'purpose', { required: '', maxlength: '3000',
+        placeholder: documentObservation ? 'For example, read only the selected document' : 'For example, work only on a new draft created during this run' }, 'textarea'),
+      documentObservation ? p(`Choose the page headed “${documentObservation.heading}”. This case only reads that page.`, 'meta')
+        : [el('fieldset', {}, el('legend', {}, 'Allowed browser actions'),
+          Object.entries(modelActions).map(([action, label]) => checkbox(label, 'actions', { value: action }))), writeScope, enableWrites],
       run.design.result.data.testCase.sameRecordLookup
         ? checkbox('After saving once, use the reference issued during this run to reopen only the same record.', 'allowSameRecordLookup', { required: true }) : null,
       run.rerun?.mode === 'current' ? checkbox('I have checked the quotes, test data and expected results above.', 'confirmExpectation', { required: true }) : null,

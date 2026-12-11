@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
-import { digest, isText, linkedCheckFindings, requireContract, requireCurrentDesign, StageError } from './contracts.mjs';
+import { comparableFieldName, digest, documentAdmission, isText, linkedCheckFindings, requireContract, requireCurrentDesign, StageError } from './contracts.mjs';
 import { allowsRequest, canUseRecordReference } from '../workers/browser/policy.mjs';
 
 const ACTIONS = new Set(['click', 'fill', 'select', 'check', 'uncheck', 'press', 'reopen']);
@@ -25,6 +25,10 @@ function requireAuthorizedRun(context) {
   }
   requireContract(['http:', 'https:'].includes(url.protocol) && !url.username && !url.password
     && !url.search && !url.hash, 'The authorized target must be an ordinary web address without a credential or query.');
+  if (design.testCase.documentObservation) {
+    requireContract(documentAdmission(authorization, design.testCase.documentObservation),
+      'This case requires its registered starting page and any specified account, with no browser actions or saving.');
+  }
   if (design.testCase.sameRecordLookup) {
     requireContract(authorization.allowSameRecordLookup === true && authorization.allowWrites === true
       && authorization.sitePolicy?.origin === url.origin && authorization.allowedActions.includes('fill')
@@ -36,7 +40,7 @@ function requireAuthorizedRun(context) {
 function observationView(snapshot) {
   return {
     id: snapshot.evidence?.id ?? snapshot.id, url: snapshot.url, title: snapshot.title,
-    text: snapshot.text, controls: snapshot.controls, recordFields: snapshot.recordFields
+    text: snapshot.text, controls: snapshot.controls, recordFields: snapshot.recordFields, headings: snapshot.headings
   };
 }
 
@@ -471,7 +475,57 @@ async function readOnlyNavigation(context, observations, actions) {
   return result;
 }
 
-const comparableFieldName = name => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+function exactRecordField(evidence, label) {
+  const comparable = comparableFieldName(label);
+  const matches = (evidence.recordFields ?? []).filter(field => isText(field?.label) && comparableFieldName(field.label) === comparable);
+  if (matches.length === 1 && matches[0].label === label && typeof matches[0].value === 'string') return matches[0];
+}
+
+function verifiedIdentity(login, events, observed, origin) {
+  if (!login) return true;
+  const identity = events.find(entry => entry.kind === 'identity-verified');
+  if (!identity || identity.sequence >= observed.sequence) return false;
+  return login.mode === 'preset' ? identity.account === login.accountValue && identity.role === login.role
+    && identity.url === origin + login.identityPath : identity.label === login.accountLabel && identity.workspace === login.accountValue;
+}
+
+async function documentEvidence(context, observations) {
+  const { authorization, design, execution } = context;
+  const { documentObservation, testData, preconditions, sameRecordLookup } = design.testCase;
+  if (!documentObservation) return;
+  if (preconditions.length || sameRecordLookup || !documentAdmission(authorization, documentObservation)
+      || digest(authorization) !== execution.authorizationDigest || execution.actions.length || execution.observations.length !== 1
+      || observations.size !== 1) return null;
+  const events = await executionEvents(context);
+  const open = events?.[0];
+  if (open?.kind !== 'open' || open.runId !== execution.runId || open.url !== authorization.url || open.allowWrites !== false
+      || events.at(-1)?.kind !== 'close' || events.at(-1).unknownWrite !== false
+      || events.some((event, index) => event.sequence !== index + 1 || ['action', 'write-intent'].includes(event.kind))) return null;
+  const observed = events.filter(event => event.kind === 'observation');
+  if (observed.length !== 1 || observed[0].url !== authorization.url
+      || !verifiedIdentity(authorization.sitePolicy.login, events, observed[0], authorization.sitePolicy.origin)) return null;
+  const evidence = observations.get(observed[0].evidenceId);
+  if (evidence?.sequence !== 1 || evidence.url !== authorization.url) return null;
+  const { heading } = documentObservation;
+  if (evidence.title !== heading && evidence.headings?.filter(value => value === heading).length !== 1) return null;
+  if (!testData.length || testData.some(({ name, value }) => exactRecordField(evidence, name)?.value !== value)) return null;
+  return { id: evidence.id, readContext: testData.map(({ name, value }) => ({ name, evidenceId: evidence.id, source: 'labeled_field', label: name, value })) };
+}
+
+function measuredDocument(row, evidence, plan, document) {
+  if (!document || document.id !== evidence.id) return { code: 'unverified_start_document' };
+  const label = plan.documentObservation.outcomes.find(outcome => outcome.checkId === row.checkId)?.label;
+  const { observation, conditions } = row;
+  if (!label || observation.source !== 'labeled_field' || observation.label !== label || !readOutcomeSource(observation, evidence)) {
+    return { code: 'unverified_read_outcome' };
+  }
+  if (conditions?.status !== 'confirmed' || !isText(conditions.reason) || !Array.isArray(conditions.data)
+      || conditions.data.length || conditions.readContext !== undefined || row.readbackFields !== undefined) {
+    return { code: 'conditions_not_confirmed' };
+  }
+  return { data: [], readContext: document.readContext, navigationEvidenceIds: [],
+    observation: { id: evidence.id, quote: observation.quote, source: observation.source, label } };
+}
 
 function verifiedReadContext(bindings, earlier, plan, refs, observations) {
   if (!Array.isArray(bindings) || !bindings.length) return null;
@@ -486,9 +540,7 @@ function verifiedReadContext(bindings, earlier, plan, refs, observations) {
     if (source === 'selected_link' && context.link === value) {
       result.push({ name, evidenceId, source, value });
     } else if (source === 'labeled_field' && isText(label) && comparableFieldName(label) === comparableFieldName(name)) {
-      const original = observations.get(evidenceId).recordFields ?? [];
-      const matches = original.filter(field => typeof field?.label === 'string' && comparableFieldName(field.label) === comparableFieldName(label));
-      if (matches.length !== 1 || matches[0].label !== label || matches[0].value !== value) return null;
+      if (exactRecordField(observations.get(evidenceId), label)?.value !== value) return null;
       result.push({ name, evidenceId, source, label, value });
     } else {
       return null;
@@ -501,8 +553,8 @@ function verifiedReadContext(bindings, earlier, plan, refs, observations) {
 function readOutcomeSource({ source, label, quote }, evidence) {
   if (source === 'page_title' && quote === evidence.title) return { source };
   if (source !== 'labeled_field' || !isText(label)) return null;
-  const fields = (evidence.recordFields ?? []).filter(field => field?.label === label);
-  if (fields.length !== 1 || typeof fields[0].value !== 'string' || quote !== `${label}\n${fields[0].value}`) return null;
+  const field = exactRecordField(evidence, label);
+  if (!field || quote !== `${label}\n${field.value}`) return null;
   return { source, label };
 }
 
@@ -661,7 +713,7 @@ function missingReadbackCorrection(name, row, data, refs, sameRecord) {
   return { retainedInputs, retainedFields, eligiblePairs, ...(checkboxNeedsInterpretation ? { checkboxNeedsInterpretation } : {}) };
 }
 
-function measuredOpinion(row, observations, timeline, plan, sameRecord, refs, findings, navigation) {
+function measuredOpinion(row, observations, timeline, plan, sameRecord, refs, findings, navigation, document) {
   const check = plan.checks.find(check => check.id === row.checkId);
   if (check.evidenceScope === 'record_absence' || findings.some(finding => finding.kind === 'unproven_expectation')) {
     return { code: 'unproven_expectation' };
@@ -671,6 +723,7 @@ function measuredOpinion(row, observations, timeline, plan, sameRecord, refs, fi
   const quote = row.observation?.quote;
   if (!evidence) return { code: 'unverified_outcome_snapshot' };
   if (!row.evidenceIds.includes(evidence.id)) return { code: 'outcome_not_listed' };
+  if (plan.documentObservation) return measuredDocument(row, evidence, plan, document);
   if (!isText(quote) || ![evidence.text, evidence.title, ...evidence.controls.filter(control => !control.sensitive)
     .flatMap(control => [control.name, String(visibleValue(control) ?? '')])]
     .some(value => typeof value === 'string' && value.includes(quote))) return { code: 'outcome_quote_not_visible' };
@@ -753,7 +806,7 @@ function opinionIssue(row, observations) {
 
 const RETAINED_PROPOSAL_BYTES = 12_000;
 
-function resultOpinion(value, design, designReview, observations, timeline, sameRecord, refs, navigation, requested = design.testCase.checks) {
+function resultOpinion(value, design, designReview, observations, timeline, sameRecord, refs, navigation, document, requested = design.testCase.checks) {
   const plan = design.testCase;
   requireContract(Array.isArray(value.checks), 'Result review needs a checks array.');
   const rows = value.checks.map(row => row && typeof row === 'object'
@@ -768,7 +821,7 @@ function resultOpinion(value, design, designReview, observations, timeline, same
     const basicIssue = opinionIssue(row, observations);
     const findings = linkedCheckFindings(design, designReview, checkId);
     const measured = basicIssue ? { code: basicIssue } : row.verdict === 'inconclusive' ? {} :
-      measuredOpinion(row, observations, timeline, plan, sameRecord, refs, findings, navigation);
+      measuredOpinion(row, observations, timeline, plan, sameRecord, refs, findings, navigation, document);
     if (measured.code) {
       const { exactCorroboration, ...details } = measured;
       if (exactCorroboration) exactCorroborations.set(checkId, exactCorroboration);
@@ -817,6 +870,7 @@ export async function reviewExecutionEvidence(context, ask) {
   const actions = evidenceTimeline(execution, observations);
   const sameRecord = await recordEvidence(context, byId, actions);
   const navigation = await readOnlyNavigation(context, byId, actions);
+  const document = await documentEvidence(context, byId);
   const checkEvidence = new Map(execution.checks.map(check => [check.checkId,
     new Set(check.status === 'observed' ? check.evidenceIds.filter(id => byId.has(id)) : [])]));
   const plan = design.testCase;
@@ -840,6 +894,9 @@ export async function reviewExecutionEvidence(context, ask) {
       observations: observations.map(observation => ({ ...observation, handle: handles.get(observation.id) })),
       actions: actions.map(({ target, controlRole, ...action }) => action),
       submissions,
+      ...(plan.documentObservation ? { documentObservation: document
+        ? { verified: true, snapshot: handles.get(document.id) }
+        : { verified: false } } : {}),
       ...(navigation.size ? { readOnlyNavigation: [...navigation].map(([outcome, earlier]) => ({
         outcome: handles.get(outcome), earlier: earlier.map(({ evidenceId, link }) => ({ snapshot: handles.get(evidenceId), link })),
       })) } : {}),
@@ -848,9 +905,9 @@ export async function reviewExecutionEvidence(context, ask) {
       ...(plan.sameRecordLookup ? { sameRecord, sameRecordProof, readbackFields: [...refs.readbackFields].map(([handle, field]) => ({ handle, ...field })) } : {})
     }
   };
-  const validate = (value, requested) => resultOpinion(value, design, designReview, byId, actions, sameRecord, refs, navigation, requested);
+  const validate = (value, requested) => resultOpinion(value, design, designReview, byId, actions, sameRecord, refs, navigation, document, requested);
   const review = await ask('execution-review', input, validate);
-  const definitive = new Set(['no_verified_readback_chain', 'unproven_expectation', 'unproven_legacy_response_expectation']);
+  const definitive = new Set(['no_verified_readback_chain', 'unverified_start_document', 'unproven_expectation', 'unproven_legacy_response_expectation']);
   const retryable = review.issues.filter(issue => issue.checkId && !definitive.has(issue.code));
   let repaired;
   if (observations.length && retryable.length) {
@@ -865,6 +922,7 @@ export async function reviewExecutionEvidence(context, ask) {
         return { ...issue, evidenceToCheck: 'Corroborate the original save with verified preSaveInputHandles and readbackFields. The issued reference is separate. Use only matched evidence and judge this check independently.' };
       }
       const check = plan.checks.find(check => check.id === issue.checkId);
+      if (document) return { ...issue, evidenceToCheck: 'Use the verified starting document and exact assigned measured field label and value. Leave conditions.data empty and omit conditions.readContext. Return inconclusive if the measured field cannot be verified.' };
       if (navigation.size && check.evidenceScope === 'browser_observation'
           && ['missing_read_context', 'unverified_read_context', 'unverified_read_outcome', 'read_context_outside_navigation', 'input_requires_trigger_snapshot'].includes(issue.code)) {
         return { ...issue, evidenceToCheck: 'For an outcome in reviewData.readOnlyNavigation, use the selected link or an exact labeled field from its earlier snapshots in conditions.readContext. Leave conditions.data empty and give the measured page title or the exact outcome field label and value. For an actual input or submission, use its input handles. Return inconclusive if the originals do not establish the required context or outcome.' };
