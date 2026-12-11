@@ -2,12 +2,15 @@ import { spawn } from 'node:child_process';
 import { access } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
+import { crc32, inflateSync } from 'node:zlib';
 import { attr, child, children, plain, parseXml } from './ooxml.mjs';
 
 const pointSpace = 'pdf-points-top-left';
 const maxPdfPages = 500;
 const watchdog = 45_000;
 const maxOutput = 12 * 1024 * 1024;
+const previewSize = 1600;
+const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
 function localAbsolute(path) {
   return isAbsolute(path) && (process.platform !== 'win32' || /^[a-z]:[\\/]/iu.test(path));
@@ -76,7 +79,7 @@ async function popplerTools() {
     const info = join(directory, 'pdfinfo' + suffix);
     try {
       await Promise.all([text, images, info].map((tool) => access(tool, constants.X_OK)));
-      return { text, images, info, render: join(directory, 'pdftoppm' + suffix) };
+      return { text, images, info, render: join(directory, 'pdftoppm' + suffix), fonts: join(directory, 'pdffonts' + suffix) };
     } catch {
       // Require the tools for permissions and image checks from the same installation.
     }
@@ -213,7 +216,7 @@ async function popplerPages(bytes, pageNumber) {
     regions.sort((a, b) => a.box[1] - b.box[1] || a.box[0] - b.box[0]);
     return { point: { page: number, width, height, coordinateSpace: pointSpace }, regions, hasImage };
   });
-  return { version: readerVersion, pages: layout, tool: tools.render, info: info.stdout, range };
+  return { version: readerVersion, pages: layout, tool: tools.render, fonts: tools.fonts, info: info.stdout, range };
 }
 
 async function poppler(bytes, view) {
@@ -281,6 +284,103 @@ function fullUprightPage(info, { page, width, height }) {
   });
 }
 
+const startupFontWarning = /^Syntax Error: No display font for '(Symbol|ArialUnicode|(?:ArialNarrow|HelveticaNarrow|BookAntiqua)(?:[,-](?:Bold|Italic|BoldItalic))?)'$/u;
+
+function startupAliases(stderr) {
+  if (!stderr.trim()) return [];
+  const aliases = stderr.trim().split(/\r?\n/u).map((line) => startupFontWarning.exec(line)?.[1]);
+  return aliases.every(Boolean) ? aliases : null;
+}
+
+function readFontTable(stdout, headings) {
+  const [header, divider, ...rows] = stdout.trimEnd().split(/\r?\n/u);
+  const columns = headings.map((heading) => header.indexOf(heading));
+  if (!/^-+(?: +-+)+$/u.test(divider ?? '') || columns[0] !== 0 ||
+      columns.some((start, index) => index > 0 && start <= columns[index - 1])) return null;
+  return rows.map((row) => columns.map((start, index) => row.slice(start, columns[index + 1]).trim()));
+}
+
+const objectId = (text) => /^\d+ +\d+$/u.test(text) ? text.replace(/ +/gu, ' ') : null;
+
+export function windowsPreviewFontFiles(renderWarnings, catalogue, substitutions) {
+  const aliases = startupAliases(renderWarnings);
+  const fonts = readFontTable(catalogue.stdout, ['name', 'type', 'encoding', 'emb', 'sub', 'uni', 'object ID']);
+  const replacements = readFontTable(substitutions.stdout, ['name', 'object ID', 'substitute font', 'substitute font file']);
+  if (!aliases?.length || !fonts || !replacements || [catalogue.stderr, substitutions.stderr].some((stderr) => {
+    const additional = startupAliases(stderr);
+    return !additional || additional.some((alias) => !aliases.includes(alias));
+  })) return null;
+
+  const normalize = (font) => font.replace(/^[A-Z]{6}\+/u, '').toLowerCase().replace(/[^a-z0-9]/gu, '');
+  const families = aliases.map((alias) => normalize(alias.split(/[,-]/u)[0]));
+  const affected = (font) => !normalize(font) || families.some((family) => normalize(font).startsWith(family));
+  const usedFiles = [];
+  for (const [name, , , embedded, , , id] of fonts) {
+    if (!objectId(id) || affected(name) || !['yes', 'no'].includes(embedded)) return null;
+    if (embedded === 'yes') continue;
+    const matches = replacements.filter(([original, ref]) => original === name && objectId(ref) === objectId(id));
+    if (matches.length !== 1 || affected(matches[0][2]) || !matches[0][3]) return null;
+    usedFiles.push(matches[0][3]);
+  }
+  return usedFiles.length === replacements.length ? usedFiles : null;
+}
+
+export function validPdfPreview(bytes, point) {
+  if (![point.width, point.height].every((dimension) => Number.isFinite(dimension) && dimension > 0) ||
+      bytes.length < 45 || !bytes.subarray(0, 8).equals(pngSignature) ||
+      bytes.readUInt32BE(8) !== 13 || bytes.toString('ascii', 12, 16) !== 'IHDR') return false;
+  const width = bytes.readUInt32BE(16);
+  const height = bytes.readUInt32BE(20);
+  const scale = previewSize / Math.max(point.width, point.height);
+  if (width === 0 || height === 0 || Math.abs(width - point.width * scale) > 1 || Math.abs(height - point.height * scale) > 1 ||
+      !bytes.subarray(24, 29).equals(Buffer.from([8, 2, 0, 0, 0]))) return false;
+
+  const data = [];
+  for (let offset = 8; offset + 12 <= bytes.length;) {
+    const length = bytes.readUInt32BE(offset);
+    const end = offset + 8 + length;
+    if (end + 4 > bytes.length || crc32(bytes.subarray(offset + 4, end)) !== bytes.readUInt32BE(end)) return false;
+    const kind = bytes.toString('ascii', offset + 4, offset + 8);
+    if (kind === 'IDAT') data.push(bytes.subarray(offset + 8, end));
+    if (kind === 'IHDR' && offset !== 8) return false;
+    if (kind === 'IEND') {
+      if (length !== 0 || end + 4 !== bytes.length || !data.length) return false;
+      try {
+        const stride = width * 3 + 1;
+        const expected = stride * height;
+        const pixels = inflateSync(Buffer.concat(data), { maxOutputLength: expected });
+        return pixels.length === expected && Array.from({ length: height }, (_, row) => pixels[row * stride]).every((filter) => filter <= 4);
+      } catch {
+        return false;
+      }
+    }
+    offset = end + 4;
+  }
+  return false;
+}
+
+async function verifyPreviewFonts(source, bytes, stderr) {
+  if (!stderr.trim()) return;
+  if (process.platform === 'win32' && startupAliases(stderr)) {
+    try {
+      // Poppler's Windows setup checks global aliases, including fonts the selected page never uses.
+      const [catalogue, substitutions] = await Promise.all([
+        run(source.fonts, [...source.range, '-'], bytes),
+        run(source.fonts, [...source.range, '-subst', '-'], bytes),
+      ]);
+      const files = windowsPreviewFontFiles(stderr, catalogue, substitutions);
+      if (files?.every(localAbsolute)) {
+        await Promise.all(files.map((file) => access(file, constants.R_OK)));
+        return;
+      }
+    } catch {
+      // A missing utility or inaccessible substitute provides no proof for this page.
+    }
+    throw new Error('The original PDF page uses display fonts this installation could not verify. Check the verified original.');
+  }
+  throw new Error('The original PDF page could not be rendered.');
+}
+
 export async function readPdfRowPage(bytes, page, render) {
   if (!Number.isSafeInteger(page) || page < 1 || page > maxPdfPages) throw new Error('Choose an original PDF page number.');
   const source = await popplerPages(bytes, page);
@@ -292,10 +392,9 @@ export async function readPdfRowPage(bytes, page, render) {
   const rows = isolatedPairs(regions);
   await access(source.tool, constants.X_OK).catch(() => { throw new Error('Install pdftoppm alongside the configured Poppler reader to view the page.'); });
   if (!render) return { point, rows, version: source.version };
-  const { stdout, stderr } = await run(source.tool, [...source.range, '-cropbox', '-scale-to', '1600', '-png', '-singlefile', '-'], bytes, true);
-  if (!stdout.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) || stderr.trim()) {
-    throw new Error('The original PDF page could not be rendered.');
-  }
+  const { stdout, stderr } = await run(source.tool, [...source.range, '-cropbox', '-scale-to', String(previewSize), '-png', '-singlefile', '-'], bytes, true);
+  if (!validPdfPreview(stdout, point)) throw new Error('The original PDF page could not be rendered.');
+  await verifyPreviewFonts(source, bytes, stderr);
   return { point, rows, version: source.version, png: stdout.toString('base64') };
 }
 

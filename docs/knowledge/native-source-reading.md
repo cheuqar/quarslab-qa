@@ -31,6 +31,8 @@ This action works with repeated two-column layouts whose label and value each fi
 
 The original PDF stays byte-identical. QA Hub creates a new source and knowledge version and records both fragments, their page boxes and the operator's confirmation. Existing runs keep their pinned version. Reimporting the same bytes with the same automatic reading view keeps the confirmations. After a source or reader change, check the relevant rows again. Citation links reopen the confirmed row. The local preview requires `pdftoppm` alongside the other configured Poppler utilities.
 
+On Windows, keep `pdffonts.exe` in that same directory. If Poppler reports certain missing startup fonts, QA Hub uses it to verify that the page uses other fonts and can resolve every required substitution. If the page cannot be verified, open the downloaded original for review.
+
 A location identifies the cited words or cells. The QA workflow still checks version, applicability, exceptions, precedence and the result. A rule spanning pages may need citations from both pages. Repeated sentences can each point to their own page. Check which counter or table row they apply to. External search can suggest passages. Verify against the original version authorized for the run. The reading view shows limitations when the reader could not process some structures.
 
 ## Optional PDF readers

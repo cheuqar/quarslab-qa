@@ -7,9 +7,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { crc32, deflateRawSync } from 'node:zlib';
+import { crc32, deflateRawSync, deflateSync } from 'node:zlib';
 import { readSourceDocument } from '../../../knowledge/readers.mjs';
-import { readPdfRowPage } from '../../../knowledge/reader/pdf.mjs';
+import { readPdfRowPage, validPdfPreview, windowsPreviewFontFiles } from '../../../knowledge/reader/pdf.mjs';
 import { findExcerpts, pdfRowChoice, pinReadingView, publishDocuments, readSourceView, sha256, sourceLines } from '../../../knowledge/index.mjs';
 import { createHub } from '../server.mjs';
 
@@ -594,6 +594,71 @@ test('A real no-copy or password-protected PDF retains no extracted text', async
     }
   }
   assert.deepEqual((await readSourceDocument(Buffer.from('%PDF-1.4\ntruncated'), 'Truncated.pdf')).lines, []);
+});
+
+test('Windows PDF preview only accepts known startup font diagnostics with verified page substitutions', () => {
+  const stderr = ["Syntax Error: No display font for 'Symbol'", "Syntax Error: No display font for 'ArialNarrow,Bold'"].join('\r\n');
+  const catalogue = {
+    stdout: [
+      'name                                 type              encoding         emb sub uni object ID',
+      '------------------------------------ ----------------- ---------------- --- --- --- ---------',
+      'Helvetica                            Type 1            WinAnsi          no  no  no       2  0',
+      'Helvetica-Bold                       Type 1            WinAnsi          no  no  no       3  0',
+    ].join('\r\n'), stderr,
+  };
+  const substitutions = {
+    stdout: [
+      'name                                 object ID substitute font                      substitute font file',
+      '------------------------------------ --------- ------------------------------------ ------------------------------------',
+      'Helvetica                                 2  0 [none]                               C:/Windows/Fonts/arial.ttf',
+      'Helvetica-Bold                            3  0 [none]                               C:/Windows/Fonts/arialbd.ttf',
+    ].join('\r\n'), stderr,
+  };
+  assert.deepEqual(windowsPreviewFontFiles(stderr, catalogue, substitutions),
+    ['C:/Windows/Fonts/arial.ttf', 'C:/Windows/Fonts/arialbd.ttf']);
+  for (const [warning, pageFonts, reportedFiles] of [
+    [stderr + '\r\nSyntax Error: bad content stream', catalogue, substitutions],
+    ["Syntax Error: No display font for 'Helvetica'", catalogue, substitutions],
+    [stderr, { ...catalogue, stdout: catalogue.stdout.replace('Helvetica ', 'Symbol    ') }, substitutions],
+    [stderr, { ...catalogue, stderr: stderr + '\r\nFont decoding error' }, substitutions],
+    [stderr, catalogue, { ...substitutions, stdout: substitutions.stdout.split('\r\n').slice(0, -1).join('\r\n') }],
+    [stderr, catalogue, { ...substitutions, stdout: substitutions.stdout.replace('3  0', '8  0') }],
+    [stderr, catalogue, { ...substitutions, stdout: substitutions.stdout.replace('[none] ', 'Symbol ') }],
+    [stderr, catalogue, { ...substitutions, stdout: 'Unexpected output' }],
+  ]) {
+    assert.equal(windowsPreviewFontFiles(warning, pageFonts, reportedFiles), null);
+  }
+});
+
+test('PDF preview validates PNG geometry, checksums and complete pixel data', () => {
+  function chunk(kind, data) {
+    const bytes = Buffer.alloc(data.length + 12);
+    bytes.writeUInt32BE(data.length);
+    bytes.write(kind, 4, 'ascii');
+    data.copy(bytes, 8);
+    bytes.writeUInt32BE(crc32(bytes.subarray(4, bytes.length - 4)), bytes.length - 4);
+    return bytes;
+  }
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(800, 0);
+  header.writeUInt32BE(1600, 4);
+  header[8] = 8;
+  header[9] = 2;
+  const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  const start = Buffer.concat([signature, chunk('IHDR', header)]);
+  const end = chunk('IEND', Buffer.alloc(0));
+  const pixels = Buffer.alloc((800 * 3 + 1) * 1600);
+  const png = Buffer.concat([start, chunk('IDAT', deflateSync(pixels)), end]);
+  const point = { width: 400, height: 800 };
+  assert.ok(validPdfPreview(png, point));
+  assert.equal(validPdfPreview(png, { ...point, width: 420 }), false);
+  assert.equal(validPdfPreview(png.subarray(0, -3), point), false);
+  assert.equal(validPdfPreview(Buffer.concat([png, Buffer.from([0])]), point), false);
+  const wrongChecksum = Buffer.from(png);
+  wrongChecksum[41] ^= 1;
+  assert.equal(validPdfPreview(wrongChecksum, point), false);
+  const missingRow = Buffer.concat([start, chunk('IDAT', deflateSync(pixels.subarray(0, -2401))), end]);
+  assert.equal(validPdfPreview(missingRow, point), false);
 });
 
 test('Confirmed PDF rows require a local original-page review and pin a distinct source for research and design', async (t) => {
