@@ -18,13 +18,37 @@ $qaActual = (Get-FileHash -LiteralPath $qaZip -Algorithm SHA256).Hash
 if ($qaExpected -notmatch '\A[0-9a-fA-F]{64}\z' -or $qaActual -ne $qaExpected) {
   throw 'Archive SHA-256 mismatch. Verify the ZIP and checksum with the provider.'
 }
-$qaInstall = Join-Path $env:LOCALAPPDATA ('quarslab QA Apps\' + [guid]::NewGuid())
-New-Item -ItemType Directory -Path $qaInstall -Force | Out-Null
-Expand-Archive -LiteralPath $qaZip -DestinationPath $qaInstall
-$qaApp = Join-Path $qaInstall $qaName
-Write-Output "Installed in $qaApp"
+$qaTar = Join-Path $env:SystemRoot 'System32\tar.exe'
+if (!(Test-Path -LiteralPath $qaTar -PathType Leaf)) {
+  throw 'Windows tar.exe is required to extract this preview.'
+}
+$qaApps = Join-Path $env:LOCALAPPDATA 'quarslab QA Apps'
+$qaInstall = Join-Path $qaApps ([guid]::NewGuid().ToString())
+$qaStage = $qaInstall + '.installing'
+New-Item -ItemType Directory -Path $qaApps -Force | Out-Null
+New-Item -ItemType Directory -Path $qaStage | Out-Null
+try {
+  & $qaTar -xf $qaZip -C $qaStage
+  if ($LASTEXITCODE -ne 0) {
+    throw "Windows tar.exe could not extract the preview (exit $LASTEXITCODE)."
+  }
+  $qaStagedApp = Join-Path $qaStage $qaName
+  foreach ($qaRequired in @('Start QA Demo.cmd', 'Start QA.cmd', 'Stop QA.cmd', 'runtime\node.exe', 'runtime\release.json')) {
+    if (!(Test-Path -LiteralPath (Join-Path $qaStagedApp $qaRequired) -PathType Leaf)) {
+      throw "The preview archive is missing $qaRequired. Get a complete ZIP from your provider."
+    }
+  }
+  [System.IO.Directory]::Move($qaStagedApp, $qaInstall)
+} finally {
+  try {
+    Remove-Item -LiteralPath $qaStage -Recurse -Force -ErrorAction Stop
+  } catch {
+    Write-Warning "Windows could not remove the incomplete installation in $qaStage."
+  }
+}
+Write-Output "Installed in $qaInstall"
 Write-Output 'Use Start QA Demo.cmd for practice, Start QA.cmd for your sites, and Stop QA.cmd to stop.'
-$qaCommand = Join-Path $qaApp 'Start QA Demo.cmd'
+$qaCommand = Join-Path $qaInstall 'Start QA Demo.cmd'
 $qaArguments = @("--port=$Port", "--demo-port=$DemoPort")
 if ($NoOpen) { $qaArguments += '--no-open' }
 & $qaCommand @qaArguments

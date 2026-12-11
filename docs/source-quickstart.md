@@ -8,6 +8,12 @@ node personal/start-source.mjs
 
 The first launch needs internet access for upstream downloads. The launcher starts the browser worker, the local practice site and QA Hub, then opens the Hub in your browser. Use Ctrl+C or `node personal/start-source.mjs stop` to stop the services. To try it, follow the [meal expense exercise](../README.md#try-the-meal-expense-exercise). The next launch can reuse downloads for the same source version. For a standalone archive, see the [personal package build](../personal/README.md#build-a-private-preview).
 
+### Windows x64
+
+Use a Node.js installation approved for your computer. In File Explorer, open the extracted source folder that contains `personal/start-source.mjs`. Type `powershell` in the address bar and press Enter to open Windows PowerShell there. Run `node --version` to check Node.js is available, then run the launch command above. The launcher uses the npm bundled with Node.js and Windows `tar.exe` to prepare the browser. It runs without an installer PowerShell script or a change to your execution policy.
+
+If the browser does not open, go to the loopback Hub URL shown by the launcher (`http://127.0.0.1:3080` by default). Use the local password in `hub-password.txt` if the Hub asks you to sign in.
+
 ### Source launcher data
 
 The launcher stores its private profile in `~/Library/Application Support/quarslab QA Source` on macOS and `%LOCALAPPDATA%\quarslab QA Source` on Windows. If you need to sign in manually, read `hub-password.txt` there. Stop the launcher before backing up `workspace` and `expense-demo`. Protect the backup with your normal user access permissions. The `source-runtime` directory contains downloaded runtime files that can be recreated.

@@ -103,3 +103,15 @@ th { font-weight: 660; }
   main { padding: 1.3rem 1rem 3rem; }
   section { margin-top: 1.65rem; }
 }
+.pdf-row-page {
+  width: 100%;
+  min-width: 0;
+  max-height: 70vh;
+  overflow: auto;
+}
+
+.pdf-row-page canvas {
+  display: block;
+  width: max(100%, 640px);
+  height: auto;
+}

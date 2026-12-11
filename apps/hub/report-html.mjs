@@ -124,6 +124,7 @@ function sourceLocator(locator) {
   const reading = startLine === endLine ? `line ${startLine}` : `lines ${startLine}–${endLine}`;
   if (native?.kind === 'pdf-table-row') return `PDF page ${native.page} · Table ${native.table}, row ${native.row} (reading copy ${reading})`;
   if (native?.kind === 'pdf-region') return `PDF page ${native.page} (reading copy ${reading})`;
+  if (native?.kind === 'pdf-confirmed-row') return `PDF page ${native.page} · Operator-confirmed row (reading copy ${reading})`;
   if (native?.kind === 'docx-paragraph') return `Word paragraph ${native.paragraph} (reading copy ${reading})`;
   if (native?.kind === 'docx-row') return `Word table ${native.table}, row ${native.row} (reading copy ${reading})`;
   if (native?.kind === 'xlsx-cell' || native?.kind === 'xlsx-row') return `Excel ${native.sheet ?? ''} row ${native.row} (reading copy ${reading})`;

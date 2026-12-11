@@ -116,7 +116,7 @@ function locatorFrom(view, lines, text) {
   const { startLine, endLine } = lines;
   const position = view.locations?.[startLine - 1];
   const native = position ? {
-    kind: fixedValue(position.kind, ['pdf-table-row', 'pdf-region', 'docx-paragraph', 'docx-row', 'xlsx-cell', 'xlsx-row', 'csv-row']),
+    kind: fixedValue(position.kind, ['pdf-table-row', 'pdf-region', 'pdf-confirmed-row', 'docx-paragraph', 'docx-row', 'xlsx-cell', 'xlsx-row', 'csv-row']),
     ...(typeof position.sheet === 'string' ? { sheet: text(position.sheet, 100) } : {}),
     ...Object.fromEntries(['page', 'paragraph', 'table', 'row'].filter(k => Number.isSafeInteger(position[k])).map(k => [k, position[k]])),
   } : undefined;

@@ -1,5 +1,5 @@
 import { extname } from 'node:path';
-import { sourceLines, wordReaderVersion } from './index.mjs';
+import { officeReaders, sourceLines } from './index.mjs';
 import { inline, readWord, readWorkbook } from './reader/office.mjs';
 import { readPdf } from './reader/pdf.mjs';
 
@@ -77,11 +77,12 @@ function readCsv(bytes, view) {
 
 export async function readSourceDocument(bytes, title) {
   const format = typeof title === 'string' ? extname(title).toLowerCase() : '';
-  const tool = {
+  const officeReader = officeReaders[format];
+  const tool = officeReader?.tool ?? {
     '.md': 'utf8-lines', '.markdown': 'utf8-lines', '.txt': 'utf8-lines',
-    '.csv': 'csv-records', '.docx': 'ooxml-word', '.xlsx': 'ooxml-workbook', '.pdf': 'pdf-native',
+    '.csv': 'csv-records', '.pdf': 'pdf-native',
   }[format];
-  const version = tool === 'ooxml-word' ? wordReaderVersion : '1';
+  const version = officeReader?.version ?? '1';
   if (!(bytes instanceof Uint8Array) || !bytes.byteLength || bytes.byteLength > maxSourceBytes || !tool) {
     const view = newView(tool ?? 'unavailable');
     view.warn('The file format is unsupported, or the file is empty or too large for the reader.');

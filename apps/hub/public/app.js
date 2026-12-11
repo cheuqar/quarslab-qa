@@ -227,6 +227,7 @@ function sourceHref(projectId, snapshotId, documentId, range) {
 function nativeLocation(location) {
   if (!location) return '';
   if (location.kind === 'pdf-table-row') return `PDF page ${location.page} · Table ${location.table}, row ${location.row}`;
+  if (location.kind === 'pdf-confirmed-row') return `PDF page ${location.page} · Operator-confirmed row`;
   if (location.kind === 'pdf-region') return `PDF page ${location.page}`;
   if (location.kind === 'docx-paragraph') return `Word paragraph ${location.paragraph}`;
   if (location.kind === 'docx-row') return `Word table ${location.table}, row ${location.row}`;
@@ -345,12 +346,15 @@ function siteOptions(pages) {
     pages.map(({ url }) => el('option', { value: url }, url))));
 }
 
-function siteCheckMessage({ status, httpStatus, checkedPage }) {
+function siteCheckMessage({ status, httpStatus, checkedPage, account }) {
   const login = checkedPage === 'login';
   const page = login ? 'the sign-in page' : 'the start page';
   return {
-    reachable: login ? `The browser opened the sign-in page (HTTP ${httpStatus}). The run will check the account and the test page after sign-in.`
+    reachable: account ? `Signed in as ${account.name} (${account.role}). The browser opened the start page (HTTP ${httpStatus}).`
+      : login ? `The browser opened the sign-in page (HTTP ${httpStatus}). The run will check the account and the test page after sign-in.`
       : `The browser opened the start page (HTTP ${httpStatus}).`,
+    authentication_failed: 'The browser could not use the selected preset. Check the sign-in page and the account button you selected.',
+    account_scope_unverified: 'The identity page did not show the selected account name and role together. Check the exact words and the page URL.',
     site_http_error: `The site responded, but ${page} did not open (HTTP ${httpStatus}). Check the URL or sign-in requirements.`,
     blocked_redirect: `The site redirected ${page}. Check the destination and register a URL that opens directly.`,
     blocked_request: `The browser blocked a request for ${page}. Check the site and allowed paths.`,
@@ -372,6 +376,7 @@ function renderSiteSettings(project) {
   result.setAttribute('role', 'status');
   result.hidden = true;
   return section('Test site',
+    site?.login?.mode === 'preset' ? p(`Preset test account: ${site.login.accountValue} (${site.login.role}). Read-only.`, 'meta') : null,
     editable ? (site ? details('Edit site permissions', siteScopeForm(project, base, site)) : siteScopeForm(project, base, site)) :
       sample ? (available ? p('This project uses the bundled meal expense practice site.', 'meta') :
         p('The practice site is unavailable at its original address. Open it on the original port with Start QA Demo or create a new practice project.', 'status problem')) :
@@ -437,22 +442,85 @@ function renderProject(project, status) {
     renderSiteSettings(project));
 }
 
+function pdfRowReview(base, project, source, canReview, saved) {
+  const review = el('div');
+  const route = `${base}?pdfRows`;
+  const open = form(canReview ? 'Open original page for row review' : 'Open the cited original page', [
+    canReview ? field('Original page', 'page', { type: 'number', min: '1', max: '500', value: saved?.page ?? 1, required: '' }) : null,
+  ], async (fields) => {
+    const page = canReview ? Number(fields.get('page')) : saved.page;
+    review.replaceChildren();
+    const { point, png, choices } = await api(`${route}&page=${page}`);
+    const url = URL.createObjectURL(new Blob([Uint8Array.from(atob(png), (char) => char.charCodeAt(0))], { type: 'image/png' }));
+    const original = new Image();
+    original.src = url;
+    try {
+      await original.decode();
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+    const canvas = el('canvas', { width: original.width, height: original.height, role: 'img',
+      'aria-label': `Verified original PDF page ${page}` });
+    const context = canvas.getContext('2d');
+    const scaleX = canvas.width / point.width;
+    const scaleY = canvas.height / point.height;
+    function draw(row) {
+      context.drawImage(original, 0, 0);
+      if (!row) return;
+      for (const [part, color, dash] of [[row.label, '#167d53', []], [row.value, '#194bb5', [8, 3]]]) {
+        const [x0, y0, x1, y1] = part.box;
+        context.lineWidth = 3;
+        context.strokeStyle = color;
+        context.setLineDash(dash);
+        context.strokeRect(x0 * scaleX - 3, y0 * scaleY - 3, (x1 - x0) * scaleX + 6, (y1 - y0) * scaleY + 6);
+      }
+    }
+    const chosen = saved?.page === page ? saved : null;
+    draw(chosen);
+    const originalPage = el('div', { class: 'pdf-row-page', tabindex: '0', 'aria-label': 'Scrollable original page' }, canvas);
+    const prior = chosen ? p(`Saved label ${chosen.label.text} · Value ${chosen.value.text}`, 'meta') : null;
+    if (!choices.length) {
+      review.replaceChildren(...content([prior, originalPage, canReview ? p('No additional supported rows on this page.', 'meta') : null]));
+      return;
+    }
+    const select = el('select', { name: 'row', id: 'pdf-row-choice', required: '' }, el('option', { value: '', selected: '', disabled: '' }, 'Choose a row'),
+      choices.map((row) => el('option', { value: row.id }, `${row.label.text} → ${row.value.text}`)));
+    const check = checkbox('I checked both highlighted texts and confirmed they belong to the same label and value row on the original.', 'checked',
+      { required: true });
+    select.addEventListener('change', () => {
+      $('input', check).checked = false;
+      draw(choices.find((row) => row.id === select.value));
+    });
+    const rowLabel = el('label', { for: 'pdf-row-choice' }, 'Label and value');
+    const save = form('Save confirmed row', [rowLabel, select, originalPage, check], async (row) => {
+      const { changed, project: updated, line } = await api(route, { page, rowId: row.get('row'), confirm: row.has('checked') });
+      location.hash = sourceHref(project.id, updated.snapshots.at(-1).id, source.id, { startLine: line, endLine: line });
+      feedback(changed ? 'Row saved in a new knowledge version. Use this version when starting research.' : 'This row is already saved.');
+    });
+    review.replaceChildren(...content([prior, save]));
+  }, true);
+  return details(canReview ? 'Confirm a PDF table row' : 'Review the confirmed PDF row', open, review);
+}
+
 function renderSource(project, data, startLine, endLine) {
-  const { source, lines, snapshot, access, limitations, locations, references } = data;
+  const { source, lines, snapshot, access, limitations, locations, references, canReviewPdfRows } = data;
   const configuredStart = Number(startLine);
   const configuredEnd = Number(endLine);
   const selected = Number.isInteger(configuredStart) && configuredStart > 0 && configuredStart <= lines.length;
   const focusStart = selected ? Math.max(1, configuredStart - 12) : 1;
   const focusEnd = selected ? Math.min(lines.length, Math.max(configuredStart, configuredEnd) + 12) : Math.min(240, lines.length);
   const base = `/api/projects/${project.id}/snapshots/${project.snapshots.find((item) => item.number === snapshot).id}/sources/${source.id}`;
+  const chosen = selected ? locations?.[configuredStart - 1] : locations?.find((location) => location?.kind === 'pdf-confirmed-row');
+  const saved = chosen?.kind === 'pdf-confirmed-row' ? chosen : null;
   view(
     p(link(`#/projects/${project.id}`, project.name), 'meta'),
     title(source.title),
     p(`Document version ${source.version} · Knowledge version ${snapshot}`, 'meta'),
-    isPdfSource(source) ? p('This is the PDF text layer with page locations. Before using it for an expected result, download the original and check the rules and conditions visible on the page.', 'meta') : null,
+    isPdfSource(source) ? p('Compare each excerpt with the visible text and applicable conditions on the original page before using it for an expected result.', 'meta') : null,
     selected && locations?.[configuredStart - 1] ? p(nativeLocation(locations[configuredStart - 1]), 'meta') : null,
     access === 'retained' ? p('The original copy authorized for retention has been verified.', 'meta') : null,
     p(launchSession() ? saveFile(`${base}?download`, source.title, 'Download verified original') : link(`${base}?download`, 'Download verified original')),
+    canReviewPdfRows || saved ? pdfRowReview(base, project, source, canReviewPdfRows, saved) : null,
     lines.length ? p(`${locations ? 'Reading copy' : 'Original'} · Lines ${focusStart}–${focusEnd} of ${lines.length}`, 'meta') :
       p('No readable source text is available to quote.', 'status problem'),
     limitations?.length ? list(limitations) : null,
@@ -559,11 +627,10 @@ function renderDesign(project, run) {
 }
 
 function protectedSiteSettings(site) {
-  const login = site?.login;
+  const login = site?.login?.mode === 'preset' ? null : site?.login;
   const recovery = site?.recovery;
   return el('fieldset', {}, el('legend', {}, 'Form sign-in and test workspace (optional)'),
     p('Use a dedicated test account. Ask the site owner for these settings and confirm the account is limited to the specified test workspace. This form saves settings only.', 'meta'),
-    el('label', { class: 'check' }, el('input', { type: 'checkbox', name: 'protectedLogin', checked: login ? '' : null }), 'This test site uses form sign-in'),
     field('Sign-in page path', 'loginPath', { value: login?.path ?? '', placeholder: '/sign-in' }),
     field('Sign-in form submission path', 'loginSubmitPath', { value: login?.submitPath ?? '', placeholder: '/sign-in/session' }),
     field('Username field name', 'loginUsernameField', { value: login?.usernameField ?? '', placeholder: 'username' }),
@@ -581,8 +648,13 @@ function protectedSiteSettings(site) {
 }
 
 function protectedSiteInput(fields) {
-  if (!fields.has('protectedLogin')) return {};
   const value = name => String(fields.get(name) ?? '').trim();
+  if (value('signInMethod') === 'preset') {
+    const [button, submitPath] = JSON.parse(value('presetChoice') || '[]');
+    return { login: { mode: 'preset', path: value('presetPath'), button, submitPath, identityPath: value('presetIdentity'),
+      accountValue: value('presetName'), role: value('presetRole') } };
+  }
+  if (value('signInMethod') !== 'form') return {};
   const login = {
     path: value('loginPath'), submitPath: value('loginSubmitPath'), usernameField: value('loginUsernameField'),
     passwordField: value('loginPasswordField'), accountLabel: value('loginAccountLabel'), accountValue: value('loginAccountValue'),
@@ -635,12 +707,15 @@ function renderAuthorization(base, status, run, project) {
   function showWriteScope() {
     const page = pages.find(page => page.url === input.value);
     const paths = page.writePaths;
-    loginControls.hidden = !page.loginAccount;
-    loginNote.textContent = page.loginAccount ? `This run allows only the “${page.loginAccount}” test workspace. Credentials are used only to sign in through the local browser.` : '';
+    loginControls.hidden = !page.loginAccount && !page.presetAccount;
+    loginNote.textContent = page.presetAccount
+      ? `The browser will sign in as ${page.presetAccount.name} (${page.presetAccount.role}) and verify this account before collecting evidence.`
+      : page.loginAccount ? `This run allows only the “${page.loginAccount}” test workspace. Credentials are used only to sign in through the local browser.` : '';
     for (const field of loginControls.querySelectorAll('input')) {
       field.value = '';
       field.required = Boolean(page.loginAccount);
       field.disabled = !page.loginAccount;
+      field.closest('label').hidden = !page.loginAccount;
     }
     writeScope.textContent = paths.length ? `Allowed form save paths: ${paths.join(', ')}` : 'This start page is read-only.';
     writeOption.disabled = !paths.length;
@@ -673,7 +748,7 @@ function renderAuthorization(base, status, run, project) {
         allowWrites: fields.has('allowWrites'), confirm: fields.has('confirm'), designDigest: run.design.result.data.digest,
         allowSameRecordLookup: fields.has('allowSameRecordLookup'),
         siteRevision: pages.find(page => page.url === fields.get('url')).siteRevision,
-        ...(!loginControls.hidden ? { credentials: readProtectedInputs(fields, loginControls) } : {}),
+        ...(fields.has('siteUsername') ? { credentials: readProtectedInputs(fields, loginControls) } : {}),
         ...modelApproval(status, fields.has('allowModel')),
       });
       await navigate();
@@ -694,6 +769,7 @@ function renderObservationView(href) {
       display.replaceChildren(...content([
         el('h4', {}, observation.title || 'Page observation'),
         p('Reconstructed from verified browser text and fields.', 'meta'),
+        observation.account ? p(`Verified account: ${observation.account.name} (${observation.account.role}).`, 'meta') : null,
         p(observation.url, 'meta'),
         p(observation.text, 'message'),
         observation.recordFields.length ? el('dl', {}, observation.recordFields.map(({ label, value }) =>
@@ -946,7 +1022,7 @@ function renderRun(project, status, run) {
     Object.values(run.sourceIntegrity ?? {}).some((value) => value === 'missing' || value === 'mismatch') ?
       p('An original source or reading copy is missing or has a checksum mismatch. Some historical citations for this run cannot be verified right now.', 'status problem') : null,
     Object.values(run.sourceIntegrity ?? {}).includes('outdated') ?
-      p('This run includes an old Word reading copy. Import or select the original again before starting new work.', 'status problem') : null,
+      p('This run includes an older reading copy. Import or select the original again before starting new work.', 'status problem') : null,
     !mayUseModel && !run.active && !run.execution ? p(['To continue research, design or execution, ', setupModel(), '.'], 'meta') : null,
     run.active ? el('div', {}, p(stageText[run.active] ?? 'Work in progress.', 'status'),
       form('Request stop', [], async () => {

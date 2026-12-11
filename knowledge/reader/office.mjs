@@ -193,14 +193,14 @@ function cellValue(cell, type, strings) {
   return value;
 }
 
-function cellInfo(cell, strings, styleFormats) {
+function cellInfo(cell, strings, styles) {
   const cellAddress = attr(cell, 'r');
   const position = addressParts(cellAddress);
   const type = attr(cell, 't') ?? 'n';
   const rawFormula = child(cell, 'f');
   const value = cellValue(cell, type, strings);
   const style = attr(cell, 's') ?? '0';
-  const standardNumber = styleFormats.length ? styleFormats[Number(style)] === '0' : style === '0';
+  const standardNumber = styles.length ? styles[Number(style)]?.numberFormat === '0' : style === '0';
   const unsupportedValue = !['s', 'inlineStr', 'n', 'b', 'str'].includes(type) ||
     /[\x00-\x08\x0b\x0c\x0e-\x1f]|[\ud800-\udfff]/u.test(value) ||
     (type === 'n' && value && (!standardNumber || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/u.test(value))) ||
@@ -226,11 +226,12 @@ function parseMerge(range) {
   return { range, left: a.column, right: b.column, first: a.row, last: b.row };
 }
 
-function worksheet(root, name, sheetIndex, part, strings, styleFormats, hidden, view) {
+function worksheet(root, name, sheetIndex, part, strings, styles, hidden, view) {
   problem(root?.name === 'worksheet' && spreadsheet.test(root.space));
   const merges = children(child(root, 'mergeCells'), 'mergeCell').map((node) => parseMerge(attr(node, 'ref')));
   problem(merges.length <= 5000);
   const rawRows = children(child(root, 'sheetData'), 'row');
+  const hasExplicitRange = Boolean(child(root, 'tableParts') || child(root, 'autoFilter'));
   const hiddenColumns = children(child(root, 'cols'), 'col')
     .filter((col) => ['true', '1'].includes(attr(col, 'hidden')))
     .map((col) => [Number(attr(col, 'min')), Number(attr(col, 'max'))]);
@@ -241,16 +242,18 @@ function worksheet(root, name, sheetIndex, part, strings, styleFormats, hidden, 
     const number = Number(attr(row, 'r'));
     problem(Number.isSafeInteger(number) && number > previousNumber && number <= 1048576);
     previousNumber = number;
+    const rowStyles = new Map();
     const cells = children(row, 'c').map((cell) => {
       problem(++totalCells <= 40000);
-      const info = cellInfo(cell, strings, styleFormats);
+      const info = cellInfo(cell, strings, styles);
       problem(info.row === number && !seen.has(info.cell));
       seen.add(info.cell);
+      rowStyles.set(info.column, styles[Number(attr(cell, 's') ?? '0')]);
       return info;
     }).sort((a, b) => a.column - b.column).filter(({ value }) => value.length);
     const hiddenRow = hidden || ['1', 'true'].includes(attr(row, 'hidden')) ||
       cells.some((cell) => hiddenColumns.some(([a, b]) => cell.column >= a && cell.column <= b));
-    return { number, cells, hidden: hiddenRow };
+    return { number, cells, styles: rowStyles, hidden: hiddenRow };
   });
 
   const headerLike = (row) => row && !row.hidden && row.cells.length > 1 &&
@@ -258,17 +261,41 @@ function worksheet(root, name, sheetIndex, part, strings, styleFormats, hidden, 
       /\p{L}/u.test(value)) && new Set(row.cells.map(({ value }) => value)).size === row.cells.length;
   const sameColumns = (one, two) => one?.cells.length === two?.cells.length &&
     one.cells.every((cell, index) => cell.column === two.cells[index].column);
+  function sparseHeading(candidate, row) {
+    if (hasExplicitRange || !candidate.startsBlock || row.hidden || row.cells.length < 2 ||
+        merges.some(({ first, last }) => candidate.number >= first && candidate.number <= last)) return false;
+    const headingColumns = new Set(candidate.cells.map(({ column }) => column));
+    const style = candidate.styles.get(row.cells[0].column)?.headingStyle;
+    return Boolean(style) && row.cells.every(({ column, uncertain }) => !uncertain && headingColumns.has(column) &&
+      candidate.styles.get(column)?.headingStyle === style && row.styles.get(column)?.bold === false);
+  }
   let header;
+  let headerColumns = new Map();
+  let sparse = false;
+  let ambiguousWidth = false;
   let group;
   let previous;
   for (const row of rows) {
     if (!row.cells.length) continue;
-    if (!previous || row.number !== previous.number + 1 || !sameColumns(header, row)) {
+    const adjacent = previous && row.number === previous.number + 1;
+    row.startsBlock = !adjacent;
+    if (!adjacent) ambiguousWidth = false;
+    const covered = sparse && row.cells.every(({ column }) => headerColumns.has(column));
+    if (!adjacent || !(covered || sameColumns(header, row))) {
+      if (adjacent && sparse) ambiguousWidth = true;
       header = undefined;
       group = undefined;
-      if (previous && row.number === previous.number + 1 && sameColumns(previous, row) && headerLike(previous)) {
-        [header, group] = [previous, previous.groupCandidate];
+      sparse = false;
+      if (adjacent && !ambiguousWidth && headerLike(previous)) {
+        sparse = !sameColumns(previous, row) && sparseHeading(previous, row);
+        if (sparse || sameColumns(previous, row)) {
+          [header, group] = [previous, previous.groupCandidate];
+        } else if (previous.startsBlock) {
+          // A width change without reliable headings cannot turn the next data row into a header.
+          ambiguousWidth = true;
+        }
       }
+      headerColumns = new Map(header?.cells.map((cell) => [cell.column, cell]));
     }
     const relevantMerges = merges.filter(({ first, last }) => row.number >= first && row.number <= last);
     const possibleGroup = previous && row.number === previous.number + 1 &&
@@ -276,7 +303,7 @@ function worksheet(root, name, sheetIndex, part, strings, styleFormats, hidden, 
       !previous.hidden && previous.cells.length > 1 && previous.cells.every((cell) => !cell.uncertain);
     row.groupCandidate = possibleGroup ? previous : undefined;
     const labels = (cell) => {
-      const member = header?.cells.find((entry) => entry.column === cell.column);
+      const member = headerColumns.get(cell.column);
       const parent = group?.cells.find((entry) => entry.column === cell.column ||
         merges.some(({ first, last, left, right }) =>
           first === group.number && last === first && entry.column === left && cell.column >= left && cell.column <= right));
@@ -316,7 +343,19 @@ export function readWorkbook(bytes, view) {
     return parts.length ? pkg.xml(parts[0].part) : undefined;
   }
   const strings = children(resource('sharedStrings'), 'si').map((entry) => unescapeCell(richString(entry)));
-  const formats = children(child(resource('styles'), 'cellXfs'), 'xf').map((entry) => attr(entry, 'numFmtId') ?? '0');
+  const styleSheet = resource('styles');
+  const fonts = children(child(styleSheet, 'fonts'), 'font');
+  const fills = children(child(styleSheet, 'fills'), 'fill');
+  const styles = children(child(styleSheet, 'cellXfs'), 'xf').map((entry) => {
+    const fontId = attr(entry, 'fontId');
+    const fillId = attr(entry, 'fillId');
+    const fontBold = child(fonts[Number(fontId)], 'b');
+    const bold = ['1', 'true'].includes(attr(entry, 'applyFont')) && Boolean(fontBold) &&
+      !['0', 'false', 'off'].includes(attr(fontBold, 'val'));
+    const solid = attr(child(fills[Number(fillId)], 'patternFill'), 'patternType') === 'solid';
+    const headingStyle = bold && solid && ['1', 'true'].includes(attr(entry, 'applyFill')) ? `${fontId}:${fillId}` : undefined;
+    return { numberFormat: attr(entry, 'numFmtId') ?? '0', bold, headingStyle };
+  });
   const sheets = children(child(root, 'sheets'), 'sheet');
   problem(sheets.length > 0 && sheets.length <= 256);
   const names = new Set();
@@ -334,6 +373,6 @@ export function readWorkbook(bytes, view) {
     problem(!usedParts.has(target.part));
     usedParts.add(target.part);
     const state = attr(sheet, 'state') ?? 'visible';
-    worksheet(pkg.xml(target.part), name, index + 1, target.part, strings, formats, state !== 'visible', view);
+    worksheet(pkg.xml(target.part), name, index + 1, target.part, strings, styles, state !== 'visible', view);
   }
 }

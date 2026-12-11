@@ -13,7 +13,7 @@ function localAbsolute(path) {
   return isAbsolute(path) && (process.platform !== 'win32' || /^[a-z]:[\\/]/iu.test(path));
 }
 
-function run(program, args, bytes) {
+function run(program, args, bytes, binary = false) {
   return new Promise((resolve, reject) => {
     const env = process.platform === 'win32' ?
       { SystemRoot: process.env.SystemRoot ?? 'C:\\Windows', LC_ALL: 'C' } : { LC_ALL: 'C' };
@@ -49,8 +49,9 @@ function run(program, args, bytes) {
       if (status !== 0 || failure) reject(failure ?? new Error('PDF reader could not parse file'));
       else {
         try {
+          const data = Buffer.concat(output);
           resolve({
-            stdout: new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(output)),
+            stdout: binary ? data : new TextDecoder('utf-8', { fatal: true }).decode(data),
             stderr: Buffer.concat(errorOutput).toString('utf8'),
           });
         } catch (error) {
@@ -72,11 +73,12 @@ async function popplerTools() {
   for (const directory of choices) {
     const text = join(directory, 'pdftotext' + suffix);
     const images = join(directory, 'pdfimages' + suffix);
+    const info = join(directory, 'pdfinfo' + suffix);
     try {
-      await Promise.all([access(text, constants.X_OK), access(images, constants.X_OK)]);
-      return { text, images };
+      await Promise.all([text, images, info].map((tool) => access(tool, constants.X_OK)));
+      return { text, images, info, render: join(directory, 'pdftoppm' + suffix) };
     } catch {
-      // A pair from the same installation is needed to check for image-backed text.
+      // Require the tools for permissions and image checks from the same installation.
     }
   }
   return null;
@@ -109,64 +111,192 @@ function sameBaseline(a, b) {
   return overlap > Math.min(a[3] - a[1], b[3] - b[1]) * 0.55;
 }
 
+function overlappingRows(lines) {
+  return lines.some(({ box }, index) => lines.slice(index + 1, index + 8).some((later) => sameBaseline(box, later.box)));
+}
+
 function addTextRegion(view, point, lines, uncertain) {
   if (!lines.length) return;
-  const overlapsRows = lines.some(({ box }, index) =>
-    lines.slice(index + 1, index + 8).some((later) => sameBaseline(box, later.box)));
-  if (overlapsRows || uncertain) {
-    view.warn(`Reading order, characters, or columns could not be verified on PDF page ${point.page}.`);
-  }
   const text = lines.map((line) => line.text).join(' ');
-  view.add(text, overlapsRows || uncertain ? null :
+  view.add(text, uncertain ? null :
     { kind: 'pdf-region', ...point, box: round(extent(lines.map((line) => line.box))),
       lineRegions: lines.map(({ box }) => round(box)) });
 }
 
-async function poppler(bytes, view) {
-  const tools = await popplerTools();
-  if (!tools) {
-    view.warn('The configured PDF reader was not found. Download the original to check it.');
-    return 'unavailable';
+function inside(inner, outer) {
+  return inner[0] >= outer[0] - 0.1 && inner[1] >= outer[1] - 0.1 &&
+    inner[2] <= outer[2] + 0.1 && inner[3] <= outer[3] + 0.1;
+}
+
+function popplerRegion(block, width, height) {
+  const box = coordinates(block);
+  let uncertain = !usableBox(box, width, height);
+  const lines = children(block, 'line').map((line) => {
+    const lineBox = coordinates(line);
+    const words = children(line, 'word').map((word) => ({ text: plain(word), box: coordinates(word) }));
+    uncertain ||= !words.length || !usableBox(lineBox, width, height) || !inside(lineBox, box) ||
+      words.some((word, index) => {
+        const previous = words[index - 1];
+        if (!word.text.trim() || noisyText(word.text) || !usableBox(word.box, width, height) ||
+            !inside(word.box, lineBox)) return true;
+        if (!previous) return false;
+        const gap = word.box[0] - previous.box[2];
+        return gap < -1 || gap > Math.max(12, (word.box[3] - word.box[1]) * 1.35);
+      });
+    return { text: words.map((word) => word.text).join(' '), box: lineBox };
+  });
+  uncertain ||= overlappingRows(lines) || lines.some((line, index) => index > 0 && line.box[1] < lines[index - 1].box[1]);
+  return { box, lines, uncertain, conflicts: false };
+}
+
+function markSharedBands(regions) {
+  // Blocks from any flow can cover the same vertical band. Alignment alone supplies no reading order
+  // or table relationship, including where staggered text has no matching first baseline.
+  let lowest;
+  for (const region of regions) {
+    if (lowest && region.box[1] < lowest.box[3] - 0.1) {
+      lowest.conflicts = true;
+      region.conflicts = true;
+    }
+    if (!lowest || region.box[3] > lowest.box[3]) lowest = region;
   }
-  const [text, graphics, version] = await Promise.all([
-    run(tools.text, ['-enc', 'UTF-8', '-bbox-layout', '-cropbox', '-', '-'], bytes),
-    run(tools.images, ['-list', '-'], bytes),
+}
+
+async function popplerPages(bytes, pageNumber) {
+  const tools = await popplerTools();
+  if (!tools) return { version: 'unavailable', warning: 'The configured PDF reader was not found. Download the original to check it.' };
+  const range = pageNumber ? ['-f', String(pageNumber), '-l', String(pageNumber)] : [];
+  const [info, version] = await Promise.all([
+    run(tools.info, [...range, ...(pageNumber ? ['-box'] : []), '-'], bytes),
     run(tools.text, ['-v']),
   ]);
-  if (/Syntax (?:Error|Warning)|Command Line Error/iu.test(text.stderr + '\n' + graphics.stderr)) {
+  const decoderWarning = /Syntax (?:Error|Warning)|Command Line Error/iu;
+  const edition = /^pdftotext version ([\d.]+)/u.exec(version.stderr)?.[1];
+  const encryption = [...info.stdout.matchAll(/^Encrypted:[ \t]+([^\r\n]+)$/gmu)].map((match) => match[1]);
+  if (!edition || decoderWarning.test(info.stderr) || encryption.length !== 1 ||
+      !/^(?:no|yes \([^\r\n]+\))$/u.test(encryption[0])) {
+    throw new Error('Unable to verify the PDF tool or extraction permission');
+  }
+  const readerVersion = '3/poppler-' + edition;
+  // Builds of pdftotext can extract a text layer even when the PDF forbids copying.
+  if (encryption[0] !== 'no' && !/\bcopy:yes(?: |\))/u.test(encryption[0])) {
+    return { version: readerVersion, warning: 'The PDF permissions do not allow text extraction. Download the original to review it if authorized.' };
+  }
+  if (pageNumber && encryption[0] !== 'no' && !/\bprint:yes(?: |\))/u.test(encryption[0])) {
+    return { version: readerVersion, warning: 'The PDF restricts printing. Open the original to review its page.' };
+  }
+  const [text, graphics] = await Promise.all([
+    run(tools.text, [...range, '-enc', 'UTF-8', '-bbox-layout', '-cropbox', '-', '-'], bytes),
+    run(tools.images, [...range, '-list', '-'], bytes),
+  ]);
+  if (decoderWarning.test(text.stderr + '\n' + graphics.stderr)) {
     throw new Error('PDF reader could not fully decode original');
   }
-  const edition = /^pdftotext version ([\d.]+)/u.exec(version.stderr)?.[1];
-  if (!edition) throw new Error('Unable to identify PDF tool');
   const images = new Set([...graphics.stdout.matchAll(/^\s*(\d+)\s+\d+\s+\w+/gmu)].map((match) => Number(match[1])));
   const xml = text.stdout.replace(/^<!DOCTYPE html PUBLIC "-\/\/W3C\/\/DTD XHTML 1\.0 Transitional\/\/EN" "http:\/\/www\.w3\.org\/TR\/xhtml1\/DTD\/xhtml1-transitional\.dtd">/u, '');
   const root = parseXml(xml);
   const pages = children(child(child(root, 'body'), 'doc'), 'page');
   if (!pages.length || pages.length > maxPdfPages) throw new Error('Unsupported PDF size');
-  for (let index = 0; index < pages.length; index++) {
-    const page = pages[index];
-    const number = index + 1;
+  if (pageNumber && pages.length !== 1) throw new Error('PDF original page could not be identified');
+  const layout = pages.map((page, index) => {
+    const number = pageNumber ?? index + 1;
     const width = Number(attr(page, 'width'));
     const height = Number(attr(page, 'height'));
-    let unsafe = images.has(number);
-    const lines = children(page, 'flow').flatMap((flow) =>
-      children(flow, 'block').flatMap((block) =>
-        children(block, 'line').map((line) => {
-          const box = coordinates(line);
-          const words = children(line, 'word').map((word) => ({ text: plain(word), box: coordinates(word) }));
-          unsafe ||= !usableBox(box, width, height) || words.some((word, wordIndex) => {
-            const previous = words[wordIndex - 1];
-            return !usableBox(word.box, width, height) || noisyText(word.text) ||
-              (previous && word.box[0] - previous.box[2] > Math.max(12, (word.box[3] - word.box[1]) * 1.35)) ||
-              (previous && word.box[0] < previous.box[0]);
-          });
-          return { text: words.map((word) => word.text).join(' '), box };
-        })));
-    lines.sort((a, b) => a.box[1] - b.box[1] || a.box[0] - b.box[0]);
-    pageWarnings(view, number, images.has(number), lines.length > 0);
-    addTextRegion(view, { page: number, width, height, coordinateSpace: pointSpace }, lines, unsafe);
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+      throw new Error('PDF page dimensions could not be verified');
+    }
+    const hasImage = images.has(number);
+    const regions = children(page, 'flow').flatMap((flow) =>
+      children(flow, 'block').map((block) => popplerRegion(block, width, height)))
+      .filter(({ lines }) => lines.some(({ text }) => text.trim()));
+    if (regions.some(({ box }) => !box.every(Number.isFinite))) throw new Error('PDF text geometry could not be verified');
+    regions.sort((a, b) => a.box[1] - b.box[1] || a.box[0] - b.box[0]);
+    return { point: { page: number, width, height, coordinateSpace: pointSpace }, regions, hasImage };
+  });
+  return { version: readerVersion, pages: layout, tool: tools.render, info: info.stdout, range };
+}
+
+async function poppler(bytes, view) {
+  const { version, warning, pages } = await popplerPages(bytes);
+  if (warning) {
+    view.warn(warning);
+    return version;
   }
-  return '1/poppler-' + edition;
+  for (const { point, regions, hasImage } of pages) {
+    const number = point.page;
+    markSharedBands(regions);
+    pageWarnings(view, number, hasImage, regions.length > 0);
+    if (regions.some(({ conflicts }) => conflicts)) {
+      view.warn(`Some text regions on PDF page ${number} share the same vertical space. Check mastheads, footers, columns and table rows against the original.`);
+    }
+    if (regions.some(({ uncertain }) => uncertain)) {
+      view.warn(`Some text regions on PDF page ${number} have uncertain characters, spacing or reading order. Check the original.`);
+    }
+    regions.forEach(({ lines, uncertain, conflicts }) => addTextRegion(view, point, lines, hasImage || uncertain || conflicts));
+  }
+  return version;
+}
+
+function isolatedPairs(regions) {
+  const bands = [];
+  let bottom = -Infinity;
+  for (const region of regions) {
+    if (region.box[1] >= bottom - 0.1) {
+      bands.push([]);
+      bottom = -Infinity;
+    }
+    bands.at(-1).push(region);
+    bottom = Math.max(bottom, region.box[3]);
+  }
+  const pairs = bands.map((band) => {
+    if (band.length !== 2 || band.some(({ lines, uncertain }) => lines.length !== 1 || uncertain)) return null;
+    const [label, value] = band.map(({ lines }) => lines[0]).sort((a, b) => a.box[0] - b.box[0]);
+    const height = Math.max(label.box[3] - label.box[1], value.box[3] - value.box[1]);
+    if (value.box[0] - label.box[2] < Math.max(12, height) ||
+        Math.abs(label.box[1] - value.box[1]) > 1 || Math.abs(label.box[3] - value.box[3]) > 1) return null;
+    return { label, value, height };
+  });
+  const sameColumns = (a, b) => a && b && Math.abs(a.label.box[0] - b.label.box[0]) <= 1 &&
+    Math.min(Math.abs(a.value.box[0] - b.value.box[0]), Math.abs(a.value.box[2] - b.value.box[2])) <= 1 &&
+    Math.abs(a.label.box[1] - b.label.box[1]) <= 4 * Math.max(a.height, b.height);
+  const supported = new Set();
+  pairs.forEach((pair, index) => {
+    if (sameColumns(pairs[index - 1], pair) && sameColumns(pair, pairs[index + 1])) {
+      supported.add(index - 1).add(index).add(index + 1);
+    }
+  });
+  return pairs.filter((_, index) => supported.has(index)).map(({ label, value }) => ({
+    label: { text: label.text, box: round(label.box) }, value: { text: value.text, box: round(value.box) },
+  }));
+}
+
+function fullUprightPage(info, { page, width, height }) {
+  function metrics(kind) {
+    const lines = [...info.matchAll(new RegExp(`^Page[ \\t]+${page}[ \\t]+${kind}:[ \\t]+([^\\r\\n]+)$`, 'gmu'))];
+    return lines.length === 1 ? lines[0][1].trim().split(/\s+/u).map(Number) : null;
+  }
+  return metrics('rot')?.[0] === 0 && ['MediaBox', 'CropBox'].every((kind) => {
+    const box = metrics(kind);
+    return box?.length === 4 && box.every((coordinate, index) => Math.abs(coordinate - [0, 0, width, height][index]) <= 0.06);
+  });
+}
+
+export async function readPdfRowPage(bytes, page, render) {
+  if (!Number.isSafeInteger(page) || page < 1 || page > maxPdfPages) throw new Error('Choose an original PDF page number.');
+  const source = await popplerPages(bytes, page);
+  if (source.warning) throw new Error(source.warning);
+  const [{ point, regions, hasImage }] = source.pages;
+  if (hasImage || !fullUprightPage(source.info, point)) {
+    throw new Error('This page has images, rotation or cropping that requires review in the original PDF.');
+  }
+  const rows = isolatedPairs(regions);
+  await access(source.tool, constants.X_OK).catch(() => { throw new Error('Install pdftoppm alongside the configured Poppler reader to view the page.'); });
+  if (!render) return { point, rows, version: source.version };
+  const { stdout, stderr } = await run(source.tool, [...source.range, '-cropbox', '-scale-to', '1600', '-png', '-singlefile', '-'], bytes, true);
+  if (!stdout.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) || stderr.trim()) {
+    throw new Error('The original PDF page could not be rendered.');
+  }
+  return { point, rows, version: source.version, png: stdout.toString('base64') };
 }
 
 // Configured system or venv Python only. Read stdin without resolving paths, performing OCR or rendering.
@@ -286,8 +416,12 @@ async function plumber(program, bytes, view) {
     pageWarnings(view, point.page, image, lines.length > 0 || tables.length > 0);
     const pending = image || uncertain || rotation !== 0;
     lines.sort((a, b) => a.box[1] - b.box[1] || a.box[0] - b.box[0]);
-    addTextRegion(view, point, lines, pending || lines.some(({ box, text }) =>
-      !usableBox(box, width, height) || noisyText(text)));
+    const uncertainLines = pending || overlappingRows(lines) || lines.some(({ box, text }) =>
+      !usableBox(box, width, height) || noisyText(text));
+    if (lines.length && uncertainLines) {
+      view.warn(`Reading order, characters, or columns could not be verified on PDF page ${point.page}.`);
+    }
+    addTextRegion(view, point, lines, uncertainLines);
     tables.forEach((table, i) => pdfGrid(view, table, i + 1, point, pending));
   });
   return '1/pdfplumber-' + version;

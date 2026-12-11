@@ -2,11 +2,13 @@
 
 Project owner **Eurybia Technology Limited**.
 
-This guide covers the unsigned personal package, which bundles Node.js, Chromium and QA Hub. If you started from a source checkout, follow the [build steps](#build-a-private-preview). Ask the package provider for the matching ZIP, SHA-256 file and installer script. Verify where you got all three, and run the installer from your normal user account.
+This guide covers the unsigned private preview, which bundles Node.js, Chromium and QA Hub. You can also [start from source](https://github.com/cheuqar/quarslab-qa/blob/main/docs/source-quickstart.md) or [build a private preview](#build-a-private-preview). Ask the package provider for the matching ZIP, `.sha256` file and installer script. Run the installer from your normal user account.
 
 ## Install and open QA Hub
 
 Put the ZIP, matching `.sha256` file and installer script in the same folder. These commands use your Downloads folder. The installer checks the ZIP digest, extracts the package to your user application folder and opens QA Hub and the local expense practice site.
+
+### macOS
 
 On macOS, paste this line into Terminal. The script selects the Apple silicon or Intel package.
 
@@ -14,13 +16,35 @@ On macOS, paste this line into Terminal. The script selects the Apple silicon or
 /bin/sh "$HOME/Downloads/install-mac.sh"
 ```
 
-On Windows 11 x64, paste this line into Windows PowerShell.
+### Windows x64
+
+Ask the preview provider to confirm the SHA-256 values of both `install-windows.ps1` and the ZIP separately through a trusted channel. Use those confirmed values below. The files supplied with the package are useful for checking a transfer. The separately confirmed hashes establish that you have the provider's files.
+
+Windows PowerShell can block an unsigned script that Windows has marked as a download. Use the block below from Windows PowerShell only if your organization permits running this specific unsigned installer. It checks both files before removing the download mark from the verified installer, when needed under `RemoteSigned`, and starting it. Leave the ZIP and its companion `.sha256` file beside the script. [Microsoft's guidance on unblocking a file](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/unblock-file?view=powershell-5.1)
 
 ```powershell
-& "$env:USERPROFILE\Downloads\install-windows.ps1"
+& {
+    $installer = Join-Path $env:USERPROFILE 'Downloads\install-windows.ps1'
+    $archive = Join-Path $env:USERPROFILE 'Downloads\quarslab-qa-personal-p5-ab-preview-win32-x64.zip'
+    $installerHash = (Read-Host 'Confirmed SHA-256 for install-windows.ps1').Trim()
+    $archiveHash = (Read-Host 'Confirmed SHA-256 for the ZIP').Trim()
+    if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256 -ErrorAction Stop).Hash -ne $installerHash) {
+        throw 'Installer digest mismatch. Get the confirmed installer and hash from your provider.'
+    }
+    if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256 -ErrorAction Stop).Hash -ne $archiveHash) {
+        throw 'ZIP digest mismatch. Get the confirmed ZIP and hash from your provider.'
+    }
+    if ((Get-ExecutionPolicy) -eq 'RemoteSigned' -and
+        (Get-Item -LiteralPath $installer -Stream Zone.Identifier -ErrorAction SilentlyContinue)) {
+        Unblock-File -LiteralPath $installer -ErrorAction Stop
+    }
+    & $installer
+}
 ```
 
-Native testing on Intel Mac and Windows x64 is still pending. If Gatekeeper, SmartScreen or your organization blocks launch, send the package version and error to the person who provided the package. If opening a page or taking a screenshot hangs on macOS, check that you are running the installed copy in `~/Applications`.
+If your provider cannot confirm both hashes or your computer restricts unsigned scripts, use the [source launcher](https://github.com/cheuqar/quarslab-qa/blob/main/docs/source-quickstart.md) where your organization permits it. If Gatekeeper, SmartScreen or your organization blocks launch, send the package version and error to your provider. If opening a page or taking a screenshot hangs on macOS, check that you are running the installed copy in `~/Applications`.
+
+The private Windows installer was tested as a standard user on Windows Server 2025 x64 with Windows PowerShell 5.1. Windows 11 desktop launch and interactive SmartScreen prompts still need verification.
 
 ## Sign in, stop and reopen
 
@@ -28,7 +52,7 @@ The launcher opens the default browser and signs you in with a one-time local lo
 
 Open **Start QA.command** on macOS or **Start QA.cmd** on Windows for daily work. To use the practice site, stop the running services and open **Start QA Demo**. To stop, use **Stop QA** or press Ctrl+C in the launcher window. When you start again, reopen a run from its project, history or saved URL. To switch versions, stop the running version first. Opening **Start QA** again while the same version is running reuses the current workspace.
 
-QA Hub uses port 3080 by default. The practice site uses 3082. If a port is in use, identify what's using it or choose another. Add `--port=3081 --demo-port=3083` to the macOS command or `-Port 3081 -DemoPort 3083` on Windows. Reopen saved run URLs on the same hub port. Use the original practice site port when returning to a practice project that already has a registered URL.
+QA Hub uses port 3080 by default. The practice site uses 3082. If a port is in use, identify what's using it or choose another. Add `--port=3081 --demo-port=3083` to the macOS command, or use `& $installer -Port 3081 -DemoPort 3083` on the last line inside the Windows block. Reopen saved run URLs on the same hub port. Use the original practice site port when returning to a practice project that already has a registered URL.
 
 ## Try your first case and switch to your own site
 
@@ -51,7 +75,9 @@ At HK$299.99 with a blank explanation, check the success page and the record reo
 2. Choose **Inspect page for forms**. For readable same-site POST forms, QA Hub lists the visible buttons and their submit URLs. Add only the approved forms to the save scope. You can keep the site read-only or ask its owner for the exact form URL. Discovery skips ordinary links, sign-in forms, cross-site and script-triggered actions.
 3. Check the read and save scope and choose **Confirm and save site permissions**. Discovery and registration leave the forms untouched. Review the test data and actions before authorizing each run.
 
-For a test site that needs sign-in, expand **Set up site sign-in or write verification**. Ask the site's owner for a same-site sign-in form, a separate test workspace and approved read and write paths. The connection check opens the sign-in page. When you authorize execution, enter the test account in the separate sign-in fields. The worker verifies the workspace shown after sign-in. This setup uses a browser on the same computer and an approved, ordinary same-site form. Enterprise single sign-on, multi-factor authentication and cross-site sign-in still need verification.
+For a test site that needs credentials, choose **Username and password** under **Test site sign-in**. Ask the site's owner for a same-site sign-in form, a separate test workspace and approved read and write paths. The connection check opens the sign-in page. When you authorize execution, enter the test account in the separate sign-in fields. The worker verifies the workspace shown after sign-in. This setup uses a browser on the same computer and an approved, ordinary same-site form. Enterprise single sign-on, multi-factor authentication and cross-site sign-in still need verification.
+
+If a local practice site at `127.0.0.1` offers one-click accounts, choose **Preset account buttons (local practice site)**. Keep the URL of the business page as the test start page. Enter the sign-in path and choose **Find preset accounts**, then select the account you are authorized to use. Open the sign-in page in a separate tab to find the page that shows the signed-in name and role together. Enter that page's address and those two visible labels. Choose **Sign in and verify selected account** to see the identity observed by a fresh test browser and check that the registered start page opens. Confirm and save the settings. Each run uses that one preset account and can read its registered pages. Choose the allowed browser actions separately when authorizing the run.
 
 For protected flows, choose **Show verified observation** in the run console to open the verified page text, field states and action records. Arrange suitable evidence separately if the test requires original images or video. If submission stops with an unknown save outcome, choose **Check this submission and reopen the record** when lookup of that exact submission is configured and authorized. Check the outcome before deciding whether to retry.
 
@@ -138,7 +164,7 @@ Windows stores data in the current user's local folder and uses Windows file per
 
 The `workspace` folder contains SQLite, saved sources and evidence. The practice site uses `expense-demo`. The launcher writes a short-lived sign-in page to the private data folder. Normal shutdown removes it. Its credential works once and expires after 90 seconds. The personal browser uses PNG and action logs, and this package runs without video recording or FFmpeg. A sudden stop may leave temporary files in `browser-spool`. Check the write in the system under test before retrying.
 
-Stop QA Hub normally before backing up the workspace and practice data folders. Protect the backup with the same access restrictions as the original workspace. Before rolling back, make a backup of the current data, then restore the backup corresponding to the earlier application version. Sign in, reopen a run and check the integrity of a source or evidence item. To uninstall, remove the extracted application folder. Removing the user data separately also clears projects, evidence and login information.
+Stop QA Hub normally before backing up the workspace and practice data folders. Protect the backup with the same access restrictions as the original workspace. Before rolling back, make a backup of the current data, then restore the backup corresponding to the earlier application version. Sign in, reopen a run and check the integrity of a source or evidence item. To uninstall, stop QA Hub and remove the version folder printed by the installer. On Windows, you can find it under `%LOCALAPPDATA%\quarslab QA Apps`. Projects, evidence and sign-in files are in the separate user data folder.
 
 If the application will not start, use **Stop QA** first. If the previous process was interrupted, the launcher checks that it has exited before clearing the launch record. For browser or port errors, note the error code, OS version and package version. Keep the workspace. For engineering tests, set `QUARSLAB_QA_PROFILE` to an absolute path to a separate folder protected for the current user.
 
@@ -157,8 +183,8 @@ cp personal/install-mac.sh "$preview_dir/"
 /bin/sh "$preview_dir/install-mac.sh"
 ```
 
-For build-only use, stop before running the installer. To build another platform from macOS, use `darwin-arm64`, `darwin-x64` or `win32-x64` explicitly. The packager writes the archive and its SHA-256 file. Copy `personal/install-windows.ps1` alongside a Windows ZIP.
+For build-only use, stop before running the installer. To build another platform from macOS, use `darwin-arm64`, `darwin-x64` or `win32-x64` explicitly. The packager writes the archive and its SHA-256 file. Copy `personal/install-windows.ps1` alongside a Windows ZIP. If you share the private Windows preview, confirm the SHA-256 of the script and the ZIP separately with the recipient through a trusted channel.
 
 The private preview uses `quarslab-qa-personal-p5-ab-preview-<platform>.zip` and release channel `private-p5-ab-preview`. Use the installer and checksum from the same preview. For an earlier preview, use the build script and installers from its recorded version. The ZIP includes this guide as `README.md` at its root. `runtime/release.json` records the product and project owner, the commit when built from a commit, the tree, component versions, upstream digests, Chromium source, packaged product paths and individual file digests. The companion checksum covers the full ZIP.
 
-The Node.js digest comes from its release manifest. Playwright package integrity values come from the lockfile. The Chrome archive comes from the pinned Playwright CDN path and is checked against the recorded digest. Upstream notices ship with the corresponding components. Signing, redistribution review and native Intel Mac and Windows x64 installation verification remain open for public distribution.
+The Node.js digest comes from its release manifest. Playwright package integrity values come from the lockfile. The Chrome archive comes from the pinned Playwright CDN path and is checked against the recorded digest. Upstream notices ship with the corresponding components. Public distribution of the installer still needs signing, redistribution review, and native verification on Intel Mac and Windows 11 x64.

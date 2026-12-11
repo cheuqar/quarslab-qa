@@ -23,8 +23,31 @@ function label(value) {
   return value;
 }
 
+export function presetSignInPath(origin, path) {
+  if (new URL(origin).hostname !== '127.0.0.1') {
+    throw new Error('Preset sign-in requires a local practice site at 127.0.0.1.');
+  }
+  return boundedPath(path);
+}
+
+function presetLogin(item, origin, readPaths, readSubtrees, writePaths) {
+  const path = presetSignInPath(origin, item.path);
+  const submitPath = boundedPath(item.submitPath);
+  const [identityPath] = paths([item.identityPath]);
+  if (readSubtrees.length || writePaths.length || [path, submitPath].some(authPath =>
+    authPath === identityPath || readPaths.includes(authPath))) {
+    throw new Error('Use exact read-only pages for preset sign-in. Keep the sign-in paths separate from the identity and business pages.');
+  }
+  const accountValue = label(item.accountValue);
+  const role = label(item.role);
+  if (accountValue === role) throw new Error('Enter the distinct account name and role visible after sign-in.');
+  return { mode: 'preset', path, submitPath, button: label(item.button), identityPath, accountValue, role };
+}
+
 function protectedLogin(item, origin, readPaths, readSubtrees, writePaths) {
   if (item == null) return;
+  if (item.mode === 'preset') return presetLogin(item, origin, readPaths, readSubtrees, writePaths);
+  if (item.mode !== undefined) throw new Error('Choose a supported sign-in method.');
   const target = new URL(origin);
   if (target.protocol !== 'https:' && target.hostname !== '127.0.0.1') {
     throw new Error('Form sign-in requires HTTPS or a local practice site at 127.0.0.1.');
@@ -64,6 +87,10 @@ function recoveryPolicy(item, login, readPaths, writePaths) {
 
 export function loginInput(login, input) {
   if (!login) return undefined;
+  if (login.mode === 'preset') {
+    if (input != null) throw new Error('Preset sign-in uses the approved button and takes no credentials.');
+    return undefined;
+  }
   const { username, password } = input ?? {};
   const valid = value => typeof value === 'string' && value.length > 0 && value.length <= 512 && !/[\u0000\r\n]/.test(value);
   if (!valid(username) || !valid(password) || username === login.accountValue || password === login.accountValue) {
@@ -117,7 +144,9 @@ export function sitePolicy(item, { legacy = false } = {}) {
     throw new Error('Register the issued-reference lookup as a separate read-only path.');
   }
   return {
-    origin: url.origin, startPaths, readPaths: admittedReads, readSubtrees, writePaths,
+    origin: url.origin, startPaths,
+    readPaths: login?.mode === 'preset' ? paths([...admittedReads, login.identityPath]) : admittedReads,
+    readSubtrees, writePaths,
     ...(login ? { login } : {}), ...(recovery ? { recovery } : {}),
     ...(issuedReferencePath ? { issuedReferencePath } : {}),
     ...(item.recordVideo === true ? { recordVideo: true } : {}),

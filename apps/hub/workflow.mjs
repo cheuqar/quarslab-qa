@@ -211,7 +211,7 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
         item.version === source.version);
       if (!pinned) throw new RequestError(409, 'The original does not match the pinned knowledge version.');
       if (!isCurrentSourceReader(pinned)) {
-        throw new RequestError(409, 'The Word reading copy needs an update. Import or select the same original again, then start a new run.');
+        throw new RequestError(409, 'The reading copy needs an update. Import or select the same original again, then start a new run.');
       }
       if (!research && isPdfSource(pinned) && !checkedPdfExcerpts?.some((checked) =>
         checked.id === source.id && checked.sha256 === source.sha256 &&

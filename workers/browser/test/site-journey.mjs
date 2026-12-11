@@ -287,6 +287,102 @@ try {
   await api(expense + '/execute', { ...common, url: expenseHost + '/', purpose: 'Expense regression', siteRevision: expenseSite.revision }, 202);
   assert.equal((await idle(expense)).execution.result.status, 'ok');
 
+  const presetRequests = [];
+  const preset = await httpServer(async (request, response) => {
+    presetRequests.push(request.method + ' ' + request.url);
+    if (request.url === '/sign-in') {
+      if (request.method === 'POST') {
+        const chunks = [];
+        for await (const chunk of request) chunks.push(chunk);
+        assert.equal(Buffer.concat(chunks).toString(), 'formToken=fresh-page-token&account=sample');
+        return response.writeHead(303, { Location: '/', 'Set-Cookie': 'practice=memory-only-fixture-cookie; HttpOnly; Path=/' }).end();
+      }
+      return response.writeHead(200, { 'Content-Type': 'text/html' }).end(`<form method="post" action="/sign-in">
+        <input type="hidden" name="formToken" value="fresh-page-token">
+        <button name="account" value="sample">Sample Tester</button>
+        <button name="account" value="other">Other Tester</button>
+      </form>`);
+    }
+    if (!request.headers.cookie?.includes('practice=memory-only-fixture-cookie')) {
+      return response.writeHead(303, { Location: '/sign-in' }).end();
+    }
+    return response.writeHead(200, { 'Content-Type': 'text/html' }).end(request.url === '/'
+      ? '<header><strong>Sample Tester</strong><small>Observer</small></header>'
+      : `<h1>Practice record</h1><a href="/sign-in">Switch account</a><a href="/another">Another page</a>
+         <form method="post" action="/print"><button>Save changes</button></form>`);
+  });
+  const C = await project('Preset practice');
+  const presetPage = preset.origin + '/print';
+  const setup = { url: presetPage, login: { mode: 'preset', path: '/sign-in', submitPath: '/sign-in',
+    button: 'Sample Tester', accountValue: 'Sample Tester', role: 'Observer', identityPath: '/' } };
+  await api(C + '/site', setup, 403);
+  await api(C + '/site', { ...setup, confirm: true, writePaths: '/print' }, 400);
+  await api(C + '/site', { ...setup, confirm: true, readSubtrees: '/some' }, 400);
+  await api(C + '/site', { ...setup, confirm: true, login: { ...setup.login, identityPath: '/sign-in' } }, 400);
+  const dialog = await chromium.launch({ chromiumSandbox: true });
+  try {
+    const page = await dialog.newPage();
+    await page.goto(hubOrigin + '/#' + C.slice(4));
+    await page.getByLabel('Operator password').fill(hubPassword);
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByLabel('Test start page URL').fill(presetPage);
+    await page.getByLabel('Test site sign-in').selectOption('preset');
+    await page.getByLabel('Preset sign-in page path').fill('/sign-in');
+    await page.getByLabel('I authorize the local browser to open the test page for the connection check.').check();
+    await page.getByRole('button', { name: 'Find preset accounts' }).click();
+    await page.getByRole('option', { name: 'Other Tester' }).waitFor({ state: 'attached' });
+    assert.deepEqual(presetRequests, ['GET /sign-in']);
+    assert.equal(await page.getByRole('button', { name: /Add save permission/ }).count(), 0);
+    await page.getByLabel('Authorized account button').selectOption({ label: 'Sample Tester' });
+    await page.getByLabel('Page showing the signed-in account').fill(preset.origin);
+    await page.getByLabel('Name shown after sign-in').fill('Sample Tester');
+    await page.getByLabel('Role shown after sign-in').fill('Observer');
+    await page.getByRole('button', { name: 'Sign in and verify selected account' }).click();
+    await page.getByText('Signed in as Sample Tester (Observer). The browser opened the start page (HTTP 200).').waitFor();
+    await page.getByLabel('I confirm the preset account and the read-only site permissions shown above.').check();
+    await page.getByRole('button', { name: 'Confirm and save site permissions' }).click();
+    await page.getByText('Preset test account: Sample Tester (Observer). Read-only.').waitFor();
+  } finally {
+    await dialog.close();
+  }
+  const presetPolicy = (await api(C)).browserSite.site;
+  assert.deepEqual(presetPolicy.login, setup.login);
+  const inspectFrom = presetRequests.length;
+  const wrongButton = { ...presetPolicy, login: { ...presetPolicy.login, button: 'Missing account' } };
+  const wrongPath = { ...presetPolicy, login: { ...presetPolicy.login, submitPath: '/elsewhere' } };
+  for (const policy of [wrongButton, wrongPath]) {
+    assert.equal((await browser.check({ url: presetPage, policy })).status, 'authentication_failed');
+  }
+  assert.deepEqual(presetRequests.slice(inspectFrom), ['GET /sign-in', 'GET /sign-in']);
+  const wrongRole = { ...presetPolicy, login: { ...presetPolicy.login, role: 'Administrator' } };
+  const wrongRoleFrom = presetRequests.length;
+  assert.equal((await browser.check({ url: presetPage, policy: wrongRole })).status, 'account_scope_unverified');
+  assert.deepEqual(presetRequests.slice(wrongRoleFrom), ['GET /sign-in', 'POST /sign-in', 'GET /']);
+
+  const readOnly = await browser.open({ url: presetPage, runId: 'preset-regression', artifactDir: join(root, 'preset'),
+    allowedActions: ['click', 'reopen'], allowWrites: false, policy: presetPolicy });
+  let presetClosed;
+  try {
+    const observed = await readOnly.observe();
+    assert.equal(observed.title, '');
+    assert.match(observed.text, /Practice record/);
+    assert.deepEqual(observed.account, { name: 'Sample Tester', role: 'Observer' });
+    assert.equal(observed.screenshot, undefined);
+    assert.doesNotMatch(JSON.stringify(observed), /fresh-page-token|memory-only-fixture-cookie/);
+    for (const name of ['Save changes', 'Switch account', 'Another page']) {
+      const beforeAction = presetRequests.length;
+      assert.equal((await action(readOnly, name)).status, 'blocked');
+      assert.ok(presetRequests.slice(beforeAction).every(request => request === 'GET /'), name);
+      assert.equal((await readOnly.reopen()).status, 'performed');
+    }
+  } finally {
+    presetClosed = await readOnly.close();
+  }
+  assert.equal(presetClosed.events.filter(event => event.kind === 'preset-sign-in').length, 1);
+  assert.ok(presetClosed.events.some(event => event.kind === 'identity-verified' && event.role === 'Observer'));
+  assert.ok(presetRequests.every(request => request === 'POST /sign-in' || request.startsWith('GET ')));
+  recorded('preset sign-in, identity on a separate page, and read-only business observation', { presetRequests });
+
   const received = [];
   const foreign = await httpServer((request, response) => {
     received.push('foreign ' + request.url);

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { containsSearchTerms, findExcerpts, isCurrentSourceReader, pinReadingView, readSourceView, sha256 } from './index.mjs';
+import { containsSearchTerms, findExcerpts, isCurrentSourceReader, isPdfSource, pinReadingView, readSourceView, sha256 } from './index.mjs';
 
 const maxOriginalBytes = 24 * 1024 * 1024;
 const maxAPIBytes = 8 * 1024 * 1024;
@@ -316,9 +316,10 @@ export function createWeKnora({ origin, readKey, writeKey, fetch: fetcher = glob
           upstream?.origin === endpoint && upstream.kbId === kbId && upstream.documentId === id);
         await saveOriginal(hash, bytes);
         const readingView = await pinReadingView(bytes, detail.file_name, saveOriginal);
+        const samePdfView = !isPdfSource({ title: detail.file_name }) || existing?.viewSha256 === readingView.viewSha256;
         next.push({
           id: existing?.id ?? randomUUID(),
-          version: !existing ? 1 : existing.version + Number(existing.sha256 !== hash || !isCurrentSourceReader(existing)),
+          version: !existing ? 1 : existing.version + Number(existing.sha256 !== hash || !isCurrentSourceReader(existing) || !samePdfView),
           title: detail.file_name, sha256: hash,
           ...readingView,
           upstream: {

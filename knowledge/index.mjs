@@ -8,13 +8,21 @@ export function sha256(bytes) {
 
 const decodeText = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const isPlainText = (name) => /\.(?:txt|md|markdown)$/iu.test(name);
-export const wordReaderVersion = '2';
+export const officeReaders = {
+  '.docx': { tool: 'ooxml-word', version: '3' },
+  '.xlsx': { tool: 'ooxml-workbook', version: '2' },
+};
 export const isPdfSource = ({ title }) => /\.pdf$/iu.test(title);
 
 export function isCurrentSourceReader(source) {
-  return !/\.docx$/iu.test(source.title) ||
-    (source.reader?.tool === 'ooxml-word' && source.reader.version === wordReaderVersion);
+  if (isPdfSource(source) && /^(?:1|2)\/poppler-/u.test(source.reader?.version ?? '')) return false;
+  const extension = /\.(?:docx|xlsx)$/iu.exec(source.title)?.[0].toLowerCase();
+  const reader = officeReaders[extension];
+  return !reader || (source.reader?.tool === reader.tool && source.reader.version === reader.version);
 }
+
+export const canConfirmPdfRows = (source) => isPdfSource(source) && source.reader?.tool === 'pdf-native' &&
+  /^3\/poppler-/u.test(source.reader.version);
 
 export function prepareDocuments(uploads) {
   if (!Array.isArray(uploads) || !uploads.length) {
@@ -58,21 +66,31 @@ export async function publishDocuments(project, uploads, saveOriginal) {
   let changed = Boolean(previous?.connection);
   for (const document of documents) {
     const existing = sources.find((source) => source.key === document.key);
-    if (existing?.sha256 === document.sha256 && isCurrentSourceReader(existing)) continue;
+    const sameOriginal = existing?.sha256 === document.sha256;
+    const refreshPdf = isPdfSource({ title: document.name });
+    if (sameOriginal && !refreshPdf && isCurrentSourceReader(existing)) continue;
     await saveOriginal(document.sha256, document.bytes);
+    const readingView = isPlainText(document.name) ? {} : await pinReadingView(document.bytes, document.name, saveOriginal);
+    if (sameOriginal && refreshPdf && (existing.baseViewSha256 ?? existing.viewSha256) === readingView.viewSha256) continue;
     const source = {
       id: existing?.id ?? randomUUID(),
       key: document.key,
       title: document.name,
       version: (existing?.version ?? 0) + 1,
       sha256: document.sha256,
-      ...(isPlainText(document.name) ? {} : await pinReadingView(document.bytes, document.name, saveOriginal)),
+      ...readingView,
     };
     if (existing) sources[sources.indexOf(existing)] = source;
     else sources.push(source);
     changed = true;
   }
   if (!changed) return false;
+  addSnapshot(project, sources);
+  return true;
+}
+
+function addSnapshot(project, sources) {
+  const previous = project.snapshots.at(-1);
   project.snapshots.push({
     id: randomUUID(),
     number: (previous?.number ?? 0) + 1,
@@ -80,7 +98,6 @@ export async function publishDocuments(project, uploads, saveOriginal) {
     createdAt: new Date().toISOString(),
     sources,
   });
-  return true;
 }
 
 export async function readOriginal(root, source) {
@@ -100,7 +117,10 @@ async function readerFor(bytes, title) {
 }
 
 export async function pinReadingView(bytes, title, save) {
-  const view = await readerFor(bytes, title);
+  return pinView(await readerFor(bytes, title), save);
+}
+
+async function pinView(view, save) {
   const encoded = Buffer.from(JSON.stringify(view));
   const viewSha256 = sha256(encoded);
   await save(viewSha256, encoded);
@@ -112,6 +132,32 @@ export async function pinReadingView(bytes, title, save) {
       ...(view.presentationVersion ? { presentationVersion: view.presentationVersion } : {}),
       limitations: view.limitations ?? [] },
   };
+}
+
+export function pdfRowChoice(source, point, row) {
+  const id = sha256(JSON.stringify([source.id, source.sha256, point, row]));
+  return { id, ...row };
+}
+
+export async function pinConfirmedPdfRow(project, source, { point, choice, view }, save) {
+  if (view.locations.some((location) => location?.associationId === choice.id)) return false;
+  const { label, value } = choice;
+  const [left, right] = [label.box, value.box];
+  const location = {
+    kind: 'pdf-confirmed-row', ...point,
+    box: [left[0], Math.min(left[1], right[1]), right[2], Math.max(left[3], right[3])],
+    lineRegions: [left, right], label, value, associationId: choice.id, confirmedAt: new Date().toISOString(),
+  };
+  const derived = { ...view, lines: [...view.lines, `${label.text}: ${value.text}`], locations: [...view.locations, location] };
+  if (derived.lines.length > 100000 || Buffer.byteLength(JSON.stringify(derived)) > 16 * 1024 * 1024) {
+    throw new Error('This reading view has reached its size limit.');
+  }
+  const readingView = await pinView(derived, save);
+  const sources = project.snapshots.at(-1).sources.map((entry) => entry.id === source.id ? {
+    ...source, ...readingView, baseViewSha256: source.baseViewSha256 ?? source.viewSha256, version: source.version + 1,
+  } : entry);
+  addSnapshot(project, sources);
+  return true;
 }
 
 export async function readSourceView(root, source) {

@@ -1,7 +1,9 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { isCurrentSourceReader, publishDocuments, readOriginal, readSourceView, sha256, sourceLines } from '../../knowledge/index.mjs';
+import { canConfirmPdfRows, isCurrentSourceReader, pdfRowChoice, pinConfirmedPdfRow, publishDocuments, readOriginal,
+  readSourceView, sha256, sourceLines } from '../../knowledge/index.mjs';
+import { readPdfRowPage } from '../../knowledge/reader/pdf.mjs';
 import { caseSourceReferences, decisionOptions, isCase, listCases } from './cases.mjs';
 import { createProjectKnowledge } from './knowledge.mjs';
 import { createSample } from './onboarding.mjs';
@@ -179,6 +181,19 @@ export async function createHub({
     });
   }
 
+  async function openPdfRowPage(source, page, bytes, { render = false, historical = false } = {}) {
+    let layout;
+    try {
+      layout = await readPdfRowPage(bytes, page, render);
+    } catch (error) {
+      throw new RequestError(422, error.message);
+    }
+    if (!historical && layout.version !== source.reader.version) {
+      throw new RequestError(409, 'Import the same original again to review rows with the current PDF reader.');
+    }
+    return layout;
+  }
+
   async function caseViews(project, runs, query, { share = false } = {}) {
     const access = new Map();
     async function canRead(snapshot, documentId) {
@@ -343,13 +358,57 @@ export async function createHub({
       }
       throw new RequestError(404, 'This knowledge setting could not be found.');
     }
-    if (category === 'snapshots' && method === 'GET' && operation === 'sources') {
+    if (category === 'snapshots' && operation === 'sources' && (method === 'GET' || method === 'POST')) {
       const snapshot = project.snapshots.find((entry) => entry.id === recordId);
       const source = snapshot?.sources.find((entry) => entry.id === artifactId);
       if (!source) throw new RequestError(404, 'The original could not be found for this version.');
+      const query = new URL(request.url, 'http://hub.invalid').searchParams;
+      const rowReview = query.has('pdfRows');
+      if (rowReview && (snapshot.connection || !canConfirmPdfRows(source))) {
+        throw new RequestError(409, 'Row review is available for local PDFs read with the current Poppler reader.');
+      }
+      if (method === 'POST' && !rowReview) throw new RequestError(404, 'This source operation could not be found.');
       const access = await projectKnowledge.open(projectId, snapshot, source);
       const root = store.projectRoot(projectId);
-      if (new URL(request.url, 'http://hub.invalid').searchParams.has('download')) {
+      if (rowReview) {
+        if (method === 'POST') {
+          const body = await readBody(request);
+          if (body.confirm !== true || !/^[a-f0-9]{64}$/u.test(body.rowId ?? '')) {
+            throw new RequestError(400, 'Choose a row and confirm both texts and their relationship on the original page.');
+          }
+          let line;
+          const result = await updateSnapshot(projectId, async (current) => {
+            const previous = current.snapshots.at(-1);
+            if (previous?.id !== snapshot.id) {
+              throw new RequestError(409, 'Open the current knowledge version before confirming another PDF row.');
+            }
+            const { bytes, ...view } = await readSourceView(root, source);
+            const { point, rows } = await openPdfRowPage(source, body.page, bytes);
+            const choice = rows.map((row) => pdfRowChoice(source, point, row)).find(({ id }) => id === body.rowId);
+            if (!choice) throw new RequestError(409, 'The selected row could not be verified against the original page.');
+            assertSession();
+            const alreadyConfirmed = view.locations.findIndex((location) => location?.associationId === choice.id);
+            line = alreadyConfirmed < 0 ? view.lines.length + 1 : alreadyConfirmed + 1;
+            return pinConfirmedPdfRow(current, source, { point, choice, view }, (digest, content) =>
+              store.saveOriginal(projectId, digest, content));
+          });
+          return send(response, 200, { ...result, line });
+        }
+        const page = Number(query.get('page') ?? 1);
+        const { bytes, locations } = await readSourceView(root, source);
+        const saved = locations.filter((location) => location?.kind === 'pdf-confirmed-row' && location.page === page);
+        const editable = project.snapshots.at(-1)?.id === snapshot.id;
+        if (!editable && !saved.length) throw new RequestError(409, 'Open the current knowledge version to review new PDF rows.');
+        const { point, rows, png } = await openPdfRowPage(source, page, bytes, { render: true, historical: !editable });
+        if (saved.some(({ width, height }) => width !== point.width || height !== point.height)) {
+          throw new RequestError(409, 'The saved page coordinates could not be matched to this reader. Download the verified original.');
+        }
+        const confirmed = new Set(saved.map(({ associationId }) => associationId));
+        const choices = editable ? rows.map((row) => pdfRowChoice(source, point, row)).filter(({ id }) => !confirmed.has(id)) : [];
+        assertSession();
+        return send(response, 200, { point, png, choices });
+      }
+      if (query.has('download')) {
         let bytes;
         try {
           bytes = await readOriginal(root, source);
@@ -372,10 +431,12 @@ export async function createHub({
           .some((item) => item.documentId === source.id && item.sha256 === source.sha256))
         .map(({ id, createdAt }) => ({ id, createdAt }));
       const limitations = isCurrentSourceReader(source) ? view.limitations : [
-        ...(view.limitations ?? []), 'This Word reading copy is for historical reference. Import or select the original again to use it in a new run.',
+        ...(view.limitations ?? []), 'This reading copy is for historical reference. Import or select the original again to use it in a new run.',
       ];
       return send(response, 200, { source, lines: view.lines, locations: view.locations, limitations,
-        access, references, snapshot: snapshot.number });
+        access, references, snapshot: snapshot.number,
+        canReviewPdfRows: !snapshot.connection && canConfirmPdfRows(source) && project.snapshots.at(-1)?.id === snapshot.id,
+      });
     }
     if (category === 'cases' && method === 'GET' && !recordId) {
       const query = new URL(request.url, 'http://hub.invalid').searchParams.get('q') ?? '';

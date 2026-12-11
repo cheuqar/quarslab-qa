@@ -34,9 +34,11 @@ Listen locally by default and store each project separately. The site policy and
 
 Research, design, independent review, execution and delivery share a record the tester can verify. Pin expectations before observing the site. Correctly finding a defect can complete the QA task successfully. Record failures, blocked work and checks still pending. Save revisions as successor runs and reuse valid inputs for unaffected work. Record reruns separately. Reopening after a restart or while a model is unavailable should allow authorized access to saved sources and observations. Revisit based on missed changes, incorrect conclusions, usage and manual intervention.
 
-## ADR-009 Native Windows first, WSL2 as an option (engineering proposal, native verification pending)
+## ADR-009 Native Windows first, WSL2 as an option (engineering proposal)
 
 Share the same hub, engine and browser policy. First compare bundles with the runtime included for each platform. This adds download, signing, update and redistribution costs, and saves the tester from installing developer tools. Record the actual extraction and first-launch steps for each private ZIP. A public one-command setup also needs a trusted download and update source.
+
+The source launcher and revised private installer were exercised from a standard user account on Windows Server 2025 x64. The preview is unsigned. Its documented procedure checks the installer and archive digests from a trusted source before any file-specific unblock. Verify the Windows 11 desktop experience and interactive trust prompts before claiming Windows 11 support. [Private preview guide](../../personal/README.md#windows-x64)
 
 Testers with WSL2 can consider reusing the Linux setup. A fresh Windows system may require administrator rights, a restart and Linux initialization. A Windows browser reaching the hub and a Linux worker reaching a Windows test site are two connections. Verify both under the default NAT configuration. Also verify file selection, VPN, shutdown, restart and evidence reopening. Keep the private hub off the local network. See the [Microsoft WSL installation guide](https://learn.microsoft.com/en-us/windows/wsl/install) and [WSL networking guide](https://learn.microsoft.com/en-us/windows/wsl/networking).
 
@@ -67,6 +69,8 @@ If the upstream original-file read endpoint explicitly denies access, continue t
 Verify plain text originals at each phase too. Word styles can hide withdrawn clauses. Require checking the original when visibility is uncertain. If updated reading rules invalidate a derived view for new work, keep the old view available for history and regenerate before continuing. Test multiple tabs, outages, damaged originals and hidden-style examples.
 
 A PDF text layer can include old rules absent from the visible page. Use extracted text as a research lead. Before authoring cases, the tester reviews each excerpt against the visible text and applicable conditions. The confirmation records the original digest, exact passage and location. It records the tester's judgment and can still contain a human error.
+
+For a local text PDF, let the tester opt in to review single-line label and value fragments on a locally rendered original page. Offer candidates only from supported repeated two-column layouts. Alignment proposes a pair for visual review. The tester confirms its relationship before it becomes searchable. Pin both fragments, their coordinates and the confirmation in a successor reading view, preserving earlier runs. Enforce source access and extraction permissions before preview. Retest on supported native platforms and with competing layouts or repeated values before broadening the scope.
 
 ## ADR-014 Use an issued record ID only for an authorized lookup in the current run (accepted in P2)
 
@@ -101,6 +105,8 @@ When sources conflict or a rule is missing or exceptional, record the question, 
 ## ADR-019 Authorize sign-in and data writes separately (accepted in P3)
 
 First support an ordinary same-origin form in an isolated test workspace. Send credentials only to the approved site for that run. Keep them out of model context, reopened evidence and logs. Verify the test identity and data scope after sign-in before business actions. Stop on uncertain identity, an identity change or unsupported authentication. Enterprise single sign-on, multi-factor authentication and cross-site handoff require separate decisions.
+
+For a local practice site, offer the tester a separate preset sign-in choice. Read the sign-in page to find supported buttons and pin one exact accessible button, its native form destination and the visible account name and role. Allow the browser one same-origin sign-in POST in a fresh session. The selected button and page-provided hidden fields supply its data. Recognize the redirect to the registered identity page and verify the exact visible name and role together before opening the test page. If the business page omits the account, verify the identity page again in that same session before collecting its evidence. A preset profile grants exact read-only business scope. Subsequent navigation cannot return to sign-in or switch accounts. This keeps a practice site's authentication POST outside the data write permissions and preserves the existing credential form flow.
 
 ## ADR-020 Reconcile an interrupted write before retrying (accepted in P3)
 

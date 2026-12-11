@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { actionTypes, allowsRequest, canUseRecordReference, safeUrl } from './policy.mjs';
+import { selectPresetForm } from './site-preview.mjs';
 
 const actionTimeout = 45_000;
 const requestTimeout = 90_000;
@@ -59,6 +60,20 @@ function visibleRecordFields() {
   });
 }
 
+function visiblePresetIdentity({ accountValue, role }) {
+  const normalize = text => text.trim().replace(/\s+/gu, ' ');
+  const visible = node => node instanceof HTMLElement &&
+    !node.closest('form, button, a, [role="button"], [hidden], [aria-hidden="true"], [inert]') &&
+    node.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+  const matches = [...document.body.querySelectorAll('*')].flatMap(name => {
+    if (normalize(name.textContent) !== accountValue || !visible(name) || normalize(name.innerText) !== accountValue) return [];
+    return [...name.parentElement.children].filter(item =>
+      normalize(item.textContent) === role && visible(item) && normalize(item.innerText) === role)
+      .map(item => ({ name: normalize(name.innerText), role: normalize(item.innerText) }));
+  });
+  return matches.length === 1 ? matches[0] : null;
+}
+
 function videoConvert(source, destination) {
   return new Promise((resolve, reject) => {
     const process = spawn('ffmpeg', [
@@ -71,7 +86,7 @@ function videoConvert(source, destination) {
 }
 
 export class BrowserSession {
-  constructor({ browser, target, runId, directory, allowedActions, allowWrites, allowSameRecordLookup, recordVideo, credentials, claimWrite, recoverySession }) {
+  constructor({ browser, target, runId, directory, allowedActions, allowWrites, allowSameRecordLookup, recordVideo, credentials, claimWrite, recoverySession, inspectPresets }) {
     this.browser = browser;
     this.startUrl = target.url.href;
     this.policy = target.policy;
@@ -84,6 +99,8 @@ export class BrowserSession {
     this.lookupUsed = false;
     this.lookupPending = null;
     this.login = target.policy.login;
+    this.preset = this.login?.mode === 'preset';
+    this.inspectPresets = inspectPresets;
     this.credentials = credentials;
     this.sessionSecrets = new Set(Object.values(credentials ?? {}));
     this.claimWrite = claimWrite;
@@ -129,7 +146,7 @@ export class BrowserSession {
       ...(this.allowSameRecordLookup ? { allowSameRecordLookup: true } : {}) });
     this.context = await this.browser.newContext({
       acceptDownloads: false,
-      javaScriptEnabled: !this.login,
+      javaScriptEnabled: !this.login && !this.inspectPresets,
       serviceWorkers: 'block',
       viewport: { width: 1280, height: 800 },
       // General project sessions avoid recording secrets in a continuous stream.
@@ -145,12 +162,16 @@ export class BrowserSession {
       const action = this.action;
       const navigation = request.isNavigationRequest();
       let mainFrame = false;
+      let identityFrame = false;
       try {
         mainFrame = Boolean(this.page && request.frame() === this.page.mainFrame());
+        identityFrame = Boolean(this.identityPage && request.frame() === this.identityPage.mainFrame());
       } catch {
         // An early popup or another request without a known frame has no authority.
       }
-      if (this.authenticating) return this.routeAuthentication(route, mainFrame && navigation, timeout);
+      if (this.authenticating) return this.routeAuthentication(route, mainFrame, timeout);
+      if (identityFrame && !(this.presetStylesheet(request) || navigation && method === 'GET'
+          && url === this.policy.origin + this.login.identityPath)) return route.abort('blockedbyclient');
       const restricted = this.lookupPending;
       const requestUrl = new URL(url);
       const lookupRequest = mainFrame && navigation && method === 'GET' && action?.submitLookup && !action.lookup
@@ -163,7 +184,7 @@ export class BrowserSession {
       const permittedWrite = this.allowWrites && !this.unknownWrite && !this.singleWriteDispatched
         && action?.canWrite && !action.write &&
         navigation && mainFrame && (!this.login || (this.verifiedUrl === this.page.url() && this.allowSameRecordLookup));
-      if (!mainFrame || wrongLookupRequest || unknownRecordRead || (!recoveryRequest && !allowsRequest(this.policy, url, method, permittedWrite))) {
+      if ((!mainFrame && !identityFrame) || wrongLookupRequest || unknownRecordRead || (!recoveryRequest && !allowsRequest(this.policy, url, method, permittedWrite))) {
         if (navigation || method !== 'GET') {
           await this.log({ kind: 'request-blocked', method, ...(this.login ? {} : { url: publicUrl(url) }) });
           if (action) action.blocked = true;
@@ -239,36 +260,56 @@ export class BrowserSession {
         return this.authPageStatus;
       }
       await this.authenticate(timeout);
+      if (this.preset) {
+        const identityUrl = this.policy.origin + this.login.identityPath;
+        const status = await this.openPage(timeout, identityUrl);
+        if (identityUrl === this.startUrl) return status;
+      }
     }
     return this.openPage(timeout);
   }
 
-  async routeAuthentication(route, navigation, timeout) {
+  presetStylesheet(request) {
+    const url = safeUrl(request.url());
+    return this.preset && request.resourceType() === 'stylesheet' && request.method() === 'GET' &&
+      url && !url.search && !url.hash && allowsRequest(this.policy, url.href, 'GET', false);
+  }
+
+  async routeAuthentication(route, mainFrame, timeout) {
     const request = route.request();
     const method = request.method();
     const url = safeUrl(request.url());
     const get = method === 'GET' && url?.pathname === this.login.path;
     const post = method === 'POST' && url?.pathname === this.login.submitPath && this.submittingLogin && !this.loginAttempted;
-    if (!navigation || (!get && !post) || url.origin !== this.policy.origin || url.search || url.hash) {
+    const styles = mainFrame && this.presetStylesheet(request);
+    if (!styles && (!mainFrame || !request.isNavigationRequest() || (!get && !post) || url.origin !== this.policy.origin || url.search || url.hash)) {
       return route.abort('blockedbyclient');
     }
+    if (post && this.preset && (request.headers()['content-type']?.split(';')[0] !== 'application/x-www-form-urlencoded'
+        || request.postData() !== this.presetSubmission)) return route.abort('blockedbyclient');
     if (post) this.loginAttempted = true;
     let response;
     try {
       response = await route.fetch({ maxRedirects: 0, maxRetries: 0, timeout });
       const status = response.status();
-      if (get) {
+      if (styles) {
+        if (status === 200 && /^text\/css\b/i.test(response.headers()['content-type'] ?? '')) return await route.fulfill({ response });
+      } else if (get) {
         this.authPageStatus = status;
         if (status === 200 && /^text\/html\b/i.test(response.headers()['content-type'] ?? '')) {
-          return await route.fulfill({ response, headers: { ...response.headers(), 'content-security-policy': "default-src 'none'; form-action 'self'; base-uri 'none'" } });
+          const stylePolicy = this.preset ? "; style-src 'self' 'unsafe-inline'" : '';
+          return await route.fulfill({ response, headers: { ...response.headers(), 'content-security-policy': "default-src 'none'; form-action 'self'; base-uri 'none'" + stylePolicy } });
         }
       } else {
         const location = response.headers().location;
         const destination = location && safeUrl(new URL(location, this.policy.origin).href);
-        this.loginResponded = status === 200 || status === 204 ||
-          ([302, 303].includes(status) && destination?.origin === this.policy.origin
-            && !destination.search && !destination.hash && this.policy.startPaths.includes(destination.pathname));
+        this.loginResponded = this.preset
+          ? [302, 303].includes(status) && destination?.href === this.policy.origin + this.login.identityPath
+          : status === 200 || status === 204 ||
+            ([302, 303].includes(status) && destination?.origin === this.policy.origin
+              && !destination.search && !destination.hash && this.policy.startPaths.includes(destination.pathname));
         if (this.loginResponded) {
+          if (this.preset) await this.log({ kind: 'preset-sign-in', httpStatus: status });
           // route.fetch attaches the response cookies to the isolated context. The
           // browser receives a neutral page, never the authentication response body.
           return await route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>Sign-in completed</title>' });
@@ -286,6 +327,18 @@ export class BrowserSession {
     this.authenticating = true;
     try {
       await this.openPage(timeout, this.policy.origin + this.login.path);
+      if (this.preset) {
+        const form = await selectPresetForm(this.page, this.login, this.policy.origin);
+        if (!form) throw new Error('The approved preset is unavailable.');
+        this.presetSubmission = form.body;
+        this.submittingLogin = true;
+        await Promise.all([
+          this.page.waitForURL(this.policy.origin + this.login.submitPath, { waitUntil: 'domcontentloaded', timeout }),
+          form.selected.click(),
+        ]);
+        if (!this.loginResponded) throw new Error('The preset did not establish a session.');
+        return;
+      }
       const spec = { ...this.login, origin: this.policy.origin };
       const verifiedForm = await this.page.evaluate(({ usernameField, passwordField, origin, submitPath }) => {
         const matches = [...document.forms].filter(form => {
@@ -319,6 +372,7 @@ export class BrowserSession {
     } finally {
       this.authenticating = false;
       this.submittingLogin = false;
+      this.presetSubmission = undefined;
     }
   }
 
@@ -328,6 +382,7 @@ export class BrowserSession {
     for (const cookie of await this.context.cookies(this.policy.origin)) {
       if (cookie.value) this.sessionSecrets.add(cookie.value);
     }
+    if (this.preset) return this.verifyPresetAccount();
     const fields = await this.page.evaluate(visibleRecordFields);
     const matches = fields.filter(field => field.label === accountLabel);
     if (matches.length !== 1 || matches[0].value !== accountValue) {
@@ -337,6 +392,39 @@ export class BrowserSession {
     this.verifiedUrl = this.page.url();
     if (!this.identityRecorded) {
       await this.log({ kind: 'identity-verified', label: accountLabel, workspace: accountValue });
+      this.identityRecorded = true;
+    }
+  }
+
+  async verifyPresetAccount() {
+    const url = this.policy.origin + this.login.identityPath;
+    let identity;
+    try {
+      if (!allowsRequest(this.policy, this.page.url(), 'GET', false)) throw new Error('The business page left its allowed path.');
+      let page = this.page;
+      if (page.url() !== url) {
+        this.identityPage = await this.context.newPage();
+        page = this.identityPage;
+        const response = await page.goto(url, { waitUntil: 'load' });
+        if (!response?.ok() || page.url() !== url) throw new Error('The approved identity page did not open.');
+      }
+      identity = await page.evaluate(visiblePresetIdentity, this.login);
+      // The identity check may refresh the session. Inspect all current cookies
+      // before allowing the observed name and role into evidence.
+      for (const cookie of await this.context.cookies(this.policy.origin)) {
+        if (cookie.value) this.sessionSecrets.add(cookie.value);
+      }
+      if (!identity || this.containsCredential(identity)) throw new Error('The observed identity does not match the admitted account.');
+    } catch {
+      this.navigationIssue = 'account_scope_unverified';
+      throw new Error('The admitted preset account could not be verified.');
+    } finally {
+      await this.identityPage?.close().catch(() => {});
+      this.identityPage = undefined;
+    }
+    this.observedIdentity = identity;
+    if (!this.identityRecorded) {
+      await this.log({ kind: 'identity-verified', account: identity.name, role: identity.role, url });
       this.identityRecorded = true;
     }
   }
@@ -351,7 +439,7 @@ export class BrowserSession {
     this.navigationIssue = null;
     let response;
     try {
-      response = await this.page.goto(address, { waitUntil: 'domcontentloaded', timeout });
+      response = await this.page.goto(address, { waitUntil: this.preset || this.inspectPresets ? 'load' : 'domcontentloaded', timeout });
     } catch (error) {
       if (!this.navigationIssue && error?.name === 'TimeoutError') this.navigationIssue = 'timed_out';
       throw error;
@@ -360,6 +448,10 @@ export class BrowserSession {
     if (!allowsRequest(this.policy, this.page.url(), 'GET', false)) {
       this.navigationIssue = 'blocked_request';
       throw new Error('Initial page is outside the admitted target.');
+    }
+    if (this.preset && !response?.ok()) {
+      this.navigationIssue = 'site_http_error';
+      throw new Error('The approved page did not open.');
     }
     await this.verifyAccount();
     return response?.status() ?? 0;
@@ -388,6 +480,7 @@ export class BrowserSession {
       controls.push({ ref, ...state });
     }
     const observed = { url, title: await this.page.title(), text: await this.page.locator('body').innerText(), controls,
+      ...(this.preset ? { account: this.observedIdentity } : {}),
       ...(this.allowSameRecordLookup || this.login ? { recordFields: await this.page.evaluate(visibleRecordFields) } : {}) };
     if (this.login && this.containsCredential(observed)) {
       this.navigationIssue = 'sensitive_page';

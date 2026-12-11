@@ -4,6 +4,10 @@ import { crc32, inflateRawSync } from 'node:zlib';
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 const MiB = 1024 * 1024;
 const packageRelationships = 'http://schemas.openxmlformats.org/package/2006/relationships';
+const asciiLower = (value) => value.replace(/[A-Z]/gu, (char) => char.toLowerCase());
+const unsafeTarget = /[%?#:\x00-\x1f\\]/u;
+const isAbsolutePartName = (name) => name.startsWith('/') && !unsafeTarget.test(name) &&
+  name.slice(1).split('/').every((segment) => segment && segment !== '.' && segment !== '..');
 
 function requirePackage(condition) {
   if (!condition) throw new Error('Unsupported or invalid Office package');
@@ -21,6 +25,7 @@ export function openPackage(bytes) {
   const start = u32(end + 16);
   requirePackage(count > 0 && count <= 10000 && count === u16(end + 8) && start + u32(end + 12) === end);
   const entries = new Map();
+  const equivalentNames = new Set();
   let cursor = start;
   for (let n = 0; n < count; n++) {
     requirePackage(cursor + 46 <= end && u32(cursor) === 0x02014b50);
@@ -29,8 +34,10 @@ export function openPackage(bytes) {
     const next = nameEnd + u16(cursor + 30) + u16(cursor + 32);
     requirePackage(next <= end && u16(cursor + 34) === 0);
     const name = utf8.decode(bytes.subarray(nameStart, nameEnd));
+    const logicalName = asciiLower(name);
     requirePackage(name.length > 0 && !/[\\:\x00-\x1f]/u.test(name) && !name.startsWith('/') &&
-      !name.split('/').some((part) => part === '.' || part === '..') && !entries.has(name));
+      !name.split('/').some((part) => part === '.' || part === '..') && !equivalentNames.has(logicalName));
+    equivalentNames.add(logicalName);
     entries.set(name, {
       nameBytes: bytes.subarray(nameStart, nameEnd),
       flags: u16(cursor + 8), method: u16(cursor + 10), crc: u32(cursor + 16),
@@ -182,11 +189,26 @@ export function relationships(pkg, part = '', { optional = false } = {}) {
       list.set(id, { type, part: null });
       continue;
     }
-    const internal = (target.startsWith('/') ? posix.normalize(target).slice(1) : posix.join(dir, target));
-    const safe = !/[%?#:\x00-\x1f\\]/u.test(target) && !internal.startsWith('../');
+    const absolute = target.startsWith('/');
+    const internal = absolute ? target.slice(1) : posix.join(dir, target);
+    const safe = absolute ? isAbsolutePartName(target) :
+      !unsafeTarget.test(target) && internal !== '..' && !internal.startsWith('../');
     list.set(id, { type, part: safe ? internal : null });
   }
   return list;
+}
+
+function mediaTypeDeclarations(root, element, attribute) {
+  const declarations = new Map();
+  for (const item of children(root, element)) {
+    const label = attr(item, attribute);
+    const type = attr(item, 'ContentType');
+    requirePackage(label && type && (element !== 'Override' || isAbsolutePartName(label)));
+    const name = asciiLower(label);
+    requirePackage(!declarations.has(name));
+    declarations.set(name, type);
+  }
+  return declarations;
 }
 
 export function officePart(pkg, format) {
@@ -197,9 +219,11 @@ export function officePart(pkg, format) {
   const types = pkg.xml('[Content_Types].xml');
   const space = 'http://schemas.openxmlformats.org/package/2006/content-types';
   requirePackage(types?.name === 'Types' && types.space === space);
-  const match = children(types, 'Override').filter((item) => attr(item, 'PartName') === '/' + part);
+  const overrides = mediaTypeDeclarations(types, 'Override', 'PartName');
+  const defaults = mediaTypeDeclarations(types, 'Default', 'Extension');
+  const extension = /\.([^.]+)$/u.exec(posix.basename(part))?.[1] ?? '';
+  const mediaType = overrides.get('/' + asciiLower(part)) ?? defaults.get(asciiLower(extension));
   const standard = format === 'word' ? 'wordprocessingml.document' : 'spreadsheetml.sheet';
-  requirePackage(match.length === 1 && attr(match[0], 'ContentType') ===
-    'application/vnd.openxmlformats-officedocument.' + standard + '.main+xml');
+  requirePackage(mediaType === 'application/vnd.openxmlformats-officedocument.' + standard + '.main+xml');
   return part;
 }

@@ -8,6 +8,8 @@ Testers find the expected behavior in source documents, confirm it, exercise the
 
 **Target version** means the website or system build under test. Document and QA tool versions tell you which sources and tools the test used.
 
+A **preset test account** is an account that a local practice site offers as a sign-in choice without a username and password. The tester approves one account and role for the run.
+
 A **rerun** exercises the test site again within the allowed scope to capture new observations. A **new review** draws a conclusion from evidence already captured.
 
 The **original result** records the conclusion reached from the observations at the time. Current evidence availability tells you what you can verify today.

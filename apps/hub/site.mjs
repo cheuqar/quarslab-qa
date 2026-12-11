@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { chooseSite, isControlOrigin, safeUrl, sitePolicy, validateWriteScope } from '../../workers/browser/policy.mjs';
+import { chooseSite, isControlOrigin, presetSignInPath, safeUrl, sitePolicy, validateWriteScope } from '../../workers/browser/policy.mjs';
 import { RequestError } from './workflow.mjs';
 
 const splitPaths = value => typeof value === 'string' ? value.split(/[\n,]/).map(path => path.trim()).filter(Boolean) : [];
@@ -15,7 +15,8 @@ function ownedPaths(value, origin) {
 }
 const pageList = policy => policy.startPaths.map(path => ({
   url: policy.origin + path, siteRevision: policy.revision, writePaths: policy.writePaths,
-  ...(policy.login ? { loginAccount: policy.login.accountValue, loginLabel: policy.login.accountLabel } : {}),
+  ...(policy.login?.mode === 'preset' ? { presetAccount: { name: policy.login.accountValue, role: policy.login.role } }
+    : policy.login ? { loginAccount: policy.login.accountValue, loginLabel: policy.login.accountLabel } : {}),
 }));
 
 function parseSettings(body, protectedOrigins, { issuedReferencePath } = {}) {
@@ -26,10 +27,16 @@ function parseSettings(body, protectedOrigins, { issuedReferencePath } = {}) {
   }
   if (isControlOrigin(start, protectedOrigins)) throw new RequestError(400, 'Choose a test site separate from QA Hub and the browser service.');
   try {
+    let login = body.login;
+    if (login?.mode === 'preset') {
+      const [identityPath, ...others] = ownedPaths(login.identityPath, start.origin);
+      if (others.length) throw new Error('Enter the one page that shows the signed-in account name and role.');
+      login = { ...login, identityPath };
+    }
     return sitePolicy({
       origin: start.origin, startPaths: [start.pathname, ...ownedPaths(body.startPaths, start.origin)],
       readPaths: ownedPaths(body.readPaths, start.origin), readSubtrees: ownedPaths(body.readSubtrees, start.origin),
-      writePaths: ownedPaths(body.writePaths, start.origin), login: body.login, recovery: body.recovery,
+      writePaths: ownedPaths(body.writePaths, start.origin), login, recovery: body.recovery,
       issuedReferencePath,
     });
   } catch (error) {
@@ -65,7 +72,9 @@ export function createSiteManager({ store, targets, personal, origins, browser, 
     save(projectId, body) {
       if (!personal) throw new RequestError(403, 'Ask the deployment administrator to register the site in the deployment policy.');
       if (store.project(projectId)?.sampleOrigin) throw new RequestError(403, 'The practice project uses the bundled test site only.');
-      if (body.guided === true && body.confirm !== true) throw new RequestError(403, 'Confirm the site permissions you want to save.');
+      if ((body.guided === true || body.login?.mode === 'preset') && body.confirm !== true) {
+        throw new RequestError(403, 'Confirm the site permissions you want to save.');
+      }
       const site = body.remove === true ? null : { ...parseSettings(body, protectedOrigins), revision: randomUUID() };
       store.saveBrowserSite(projectId, site);
       return site;
@@ -93,6 +102,19 @@ export function createSiteManager({ store, targets, personal, origins, browser, 
     async probe(projectId, body) {
       if (!personal || store.project(projectId)?.sampleOrigin || body.inspect !== true) {
         throw new RequestError(403, 'Confirm that you may open this test page in the local browser.');
+      }
+      if (body.inspectPresets === true) {
+        const start = parseSettings({ url: body.url }, protectedOrigins);
+        let path;
+        try {
+          path = presetSignInPath(start.origin, body.presetPath);
+        } catch (error) {
+          throw new RequestError(400, error.message);
+        }
+        const url = start.origin + path;
+        const policy = parseSettings({ url, readPaths: body.readPaths }, protectedOrigins);
+        if (!browser) return { status: 'worker_unconfigured' };
+        return browser.check({ url, policy, inspectPresets: true });
       }
       const policy = parseSettings({ ...body, writePaths: '', recovery: undefined }, protectedOrigins);
       const url = policy.origin + policy.startPaths[0];

@@ -184,19 +184,44 @@ function insertSampleQuestion(project, recent) {
 
 function siteScopeForm(project, base, site) {
   const result = el('div', { class: 'scope-preview', 'aria-live': 'polite' });
-  const readApproval = checkbox('I authorize the local browser to open this test page and look for forms.', 'inspect');
-  const approve = checkbox('I confirm that this project may use the read and save permissions listed above.', 'confirm', { required: true });
+  const readApproval = checkbox('I authorize the local browser to open the test page for the connection check.', 'inspect');
+  const approve = checkbox('', 'confirm', { required: true });
+  const approvalText = el('span', {});
+  approve.append(approvalText);
   const preview = el('button', { type: 'button', class: 'quiet' }, 'Inspect page for forms');
+  const verifyPreset = el('button', { type: 'button', class: 'quiet' }, 'Sign in and verify selected account');
+  const preset = site?.login?.mode === 'preset' ? site.login : null;
+  const selectMethod = knowledgeSelect('Test site sign-in', 'signInMethod', {
+    none: 'No sign-in', preset: 'Preset account buttons (local practice site)', form: 'Username and password',
+  }, preset ? 'preset' : site?.login ? 'form' : 'none');
+  const choosePreset = el('select', { name: 'presetChoice', required: '' });
+  function showPresetChoices(options = [], selected = '') {
+    choosePreset.replaceChildren(el('option', { value: '' }, 'Choose an account button'), ...options.map(({ label, path, visible }) => {
+      const value = JSON.stringify([label, path]);
+      return el('option', { value, selected: value === selected ? '' : null }, visible === label || !visible ? label : visible);
+    }));
+  }
+  showPresetChoices(preset ? [{ label: preset.button, path: preset.submitPath }] : [],
+    preset ? JSON.stringify([preset.button, preset.submitPath]) : '');
+  const manualSignIn = el('a', { target: '_blank', rel: 'noopener noreferrer', hidden: '' }, 'Open the sign-in page in a new tab');
+  const presetSettings = el('fieldset', {}, el('legend', {}, 'Preset test account'),
+    p('Choose a single account on a local practice site. Runs using this account can read the registered pages.', 'meta'),
+    field('Preset sign-in page path', 'presetPath', { value: preset?.path ?? '', placeholder: '/sign-in', required: '' }),
+    manualSignIn,
+    el('label', {}, 'Authorized account button', choosePreset),
+    p('Open the sign-in page in a new tab, select this account, and find the name and role shown together after sign-in. Paste that page’s address and copy the two labels exactly.', 'meta'),
+    field('Page showing the signed-in account', 'presetIdentity', { value: preset?.identityPath ?? '', placeholder: 'For example, / or a full address', required: '' }),
+    field('Name shown after sign-in', 'presetName', { value: preset?.accountValue ?? '', maxlength: '100', required: '' }),
+    field('Role shown after sign-in', 'presetRole', { value: preset?.role ?? '', maxlength: '100', required: '' }),
+  );
   const urls = (label, name, savedPaths, placeholder) => el('label', {}, label,
     el('textarea', { name, rows: '2', placeholder },
       (savedPaths ?? []).map((path) => site.origin + path).join('\n')));
   const writeField = urls('Authorized form save URLs', 'writePaths', site?.writePaths, 'For example, https://test.example.org/checkout/save');
   const writeOptions = details('Specify form save URLs', p('If QA Hub cannot find the form automatically, ask the site administrator for the full form save URL.', 'meta'), writeField);
   if (site?.writePaths.length) writeOptions.open = true;
-  const protectedFields = typeof protectedSiteSettings === 'function'
-    ? details('Set up site sign-in or write verification', protectedSiteSettings(site))
-    : null;
-  if (protectedFields && (site?.login || site?.recovery)) protectedFields.open = true;
+  const credentials = protectedSiteSettings(site);
+  const folders = urls('Readable folders and their subpages', 'readSubtrees', site?.readSubtrees, 'https://test.example.org/checkout/records');
   const settings = fields => ({
     ...Object.fromEntries(fields),
     ...(typeof protectedSiteInput === 'function' ? protectedSiteInput(fields) : {}),
@@ -207,11 +232,11 @@ function siteScopeForm(project, base, site) {
     details('Add readable pages or resources',
       p('Paste full URLs from the same site, one per line. A folder permission includes pages beneath that folder.', 'meta'),
       urls('Other allowed start pages', 'startPaths', site?.startPaths.slice(1), 'https://test.example.org/checkout'),
-      urls('Readable pages or resources', 'readPaths', site?.readPaths.filter(path => !site.startPaths.includes(path)), 'https://test.example.org/style.css'),
-      urls('Readable folders and their subpages', 'readSubtrees', site?.readSubtrees, 'https://test.example.org/checkout/records')),
-    protectedFields,
-    readApproval, preview, result, writeOptions,
-    p('You can save read-only permissions. If you add a save action, each run still requires its own authorization.', 'meta'),
+      urls('Readable pages or resources', 'readPaths', site?.readPaths.filter(path =>
+        !site.startPaths.includes(path) && path !== preset?.identityPath), 'https://test.example.org/style.css'),
+      folders),
+    selectMethod, presetSettings, credentials,
+    readApproval, preview, verifyPreset, result, writeOptions,
     approve,
   ], async fields => {
     await api(base, { ...settings(fields), guided: true, confirm: fields.has('confirm') });
@@ -220,12 +245,43 @@ function siteScopeForm(project, base, site) {
   });
   editor.classList.add('site-scope');
   const approval = $('input', approve);
+  function updateMode() {
+    const mode = editor.elements.signInMethod.value;
+    const usesPreset = mode === 'preset';
+    approvalText.textContent = usesPreset ? 'I confirm the preset account and the read-only site permissions shown above.'
+      : 'I confirm that this project may use the read and save permissions listed above.';
+    presetSettings.hidden = !usesPreset;
+    presetSettings.disabled = !usesPreset;
+    credentials.hidden = mode !== 'form';
+    credentials.disabled = mode !== 'form';
+    verifyPreset.hidden = !usesPreset;
+    writeOptions.hidden = usesPreset;
+    $('textarea', writeField).disabled = usesPreset;
+    folders.hidden = usesPreset;
+    $('textarea', folders).disabled = usesPreset;
+    preview.textContent = usesPreset ? 'Find preset accounts' : 'Inspect page for forms';
+    manualSignIn.hidden = true;
+    manualSignIn.removeAttribute('href');
+    if (usesPreset) {
+      const start = URL.parse(editor.elements.url.value);
+      const path = editor.elements.presetPath.value.trim();
+      if (start?.hostname === '127.0.0.1' && /^https?:$/u.test(start.protocol) &&
+          /^\/[a-z0-9_-][a-z0-9_.~/\-]*$/iu.test(path) && !path.includes('//') &&
+          !path.split('/').some(part => part === '.' || part === '..')) {
+        manualSignIn.href = start.origin + path;
+        manualSignIn.hidden = false;
+      }
+    }
+  }
+  updateMode();
   editor.addEventListener('input', event => {
     if (event.target === approval) return;
     approval.checked = false;
+    if (['url', 'presetPath'].includes(event.target.name)) showPresetChoices();
+    updateMode();
     if (event.target.name !== 'writePaths') result.replaceChildren();
   });
-  preview.addEventListener('click', async () => {
+  async function checkPage(verification) {
     if (!editor.elements.url.reportValidity()) return;
     const fields = new FormData(editor);
     if (!fields.has('inspect')) {
@@ -233,17 +289,28 @@ function siteScopeForm(project, base, site) {
       return $('input', readApproval).focus();
     }
     const checked = settings(fields);
+    const usesPreset = checked.login?.mode === 'preset';
+    const inspectPresets = usesPreset && !verification;
+    if (usesPreset && !(inspectPresets
+      ? editor.elements.presetPath.reportValidity() : [...presetSettings.querySelectorAll('input,select')].every(input => input.reportValidity()))) return;
     preview.disabled = true;
-    result.replaceChildren(p(checked.login ? 'Opening the sign-in page in the local browser…' : 'Opening the test page in the local browser…', 'meta'));
+    verifyPreset.disabled = true;
+    result.replaceChildren(p(verification ? 'Verifying the selected account in a fresh browser session…'
+      : checked.login ? 'Opening the sign-in page in the local browser…' : 'Opening the test page in the local browser…', 'meta'));
     try {
-      const detected = await api(base + '/preview', { ...checked, inspect: true });
+      const detected = await api(base + '/preview', { ...checked, inspectPresets, inspect: true });
       const current = settings(new FormData(editor));
       if (checked.url !== current.url || checked.startPaths !== current.startPaths ||
           checked.readPaths !== current.readPaths || checked.readSubtrees !== current.readSubtrees ||
           !current.inspect || JSON.stringify(checked.login) !== JSON.stringify(current.login)) return;
       const accessible = detected.status === 'reachable';
       result.replaceChildren(p(siteCheckMessage(detected), accessible ? 'status' : 'status problem'));
-      if (accessible && detected.forms?.length) {
+      if (accessible && inspectPresets) {
+        const options = (detected.presets ?? []).map(({ label, url, visible }) => ({ label, path: new URL(url).pathname, visible }));
+        showPresetChoices(options, fields.get('presetChoice'));
+        result.replaceChildren(p(options.length ? 'Choose the account you are authorized to test.' : 'No supported preset account buttons were found on this page.', 'status'));
+        if (options.length) choosePreset.focus();
+      } else if (accessible && detected.forms?.length) {
         result.append(p('The page shows these form buttons. Add only the actions you are authorized to use.', 'meta'));
         for (const { label, url } of detected.forms) {
           const add = el('button', { type: 'button', class: 'quiet' }, 'Add save permission');
@@ -258,7 +325,7 @@ function siteScopeForm(project, base, site) {
           result.append(el('div', { class: 'scope-action' },
             el('div', {}, el('strong', {}, label), p(url, 'meta')), add));
         }
-      } else if (accessible) {
+      } else if (accessible && !usesPreset) {
         result.append(p(checked.login
           ? 'Ask the site administrator for the authorized form URL after sign-in and the approved test workspace.'
           : 'No same-site form actions were found. You can save read-only permissions or ask the site administrator for the form settings.', 'meta'));
@@ -267,8 +334,11 @@ function siteScopeForm(project, base, site) {
       result.replaceChildren(p(error.message, 'status problem'));
     } finally {
       preview.disabled = false;
+      verifyPreset.disabled = false;
     }
-  });
+  }
+  preview.addEventListener('click', () => checkPage(false));
+  verifyPreset.addEventListener('click', () => checkPage(true));
   return editor;
 }
 

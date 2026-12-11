@@ -30,9 +30,11 @@ export function createBrowserWorker({ endpoint, token }) {
 
   return {
     origin: base.origin,
-    async check({ url, policy, inspectForms }) {
+    async check({ url, policy, inspectForms, inspectPresets }) {
       try {
-        return await (await request('/probe', { body: { url, policy, inspectForms }, timeout: 30_000 })).json();
+        return await (await request('/probe', {
+          body: { url, policy, inspectForms, inspectPresets }, timeout: policy?.login?.mode === 'preset' ? 90_000 : 30_000,
+        })).json();
       } catch (error) {
         if (error.status === 401) return { status: 'worker_authorization' };
         if (error.status === 403 || error.status === 409) return { status: 'policy_mismatch' };
@@ -40,7 +42,9 @@ export function createBrowserWorker({ endpoint, token }) {
       }
     },
     async open({ url, runId, artifactDir, allowedActions, allowWrites, allowSameRecordLookup, policy, signal, onArtifact, credentials, reconcile, checkAuthority }) {
-      if (credentials && base.hostname !== '127.0.0.1') throw new Error('Protected sign-in requires a local browser worker.');
+      if ((credentials || policy?.login?.mode === 'preset') && base.hostname !== '127.0.0.1') {
+        throw new Error('Protected sign-in requires a local browser worker.');
+      }
       if (!isAbsolute(artifactDir ?? '') || typeof runId !== 'string' || !runIdPattern.test(runId)) {
         throw new Error('Browser run requires an absolute artifact directory and a valid run identity.');
       }

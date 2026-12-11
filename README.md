@@ -6,17 +6,15 @@ Use QA Hub in your browser to turn business rules into test cases, review the ca
 
 ## Start from source
 
-Install a supported [Node.js](https://nodejs.org/) LTS release (22.13 or newer) with npm. Download and extract the source ZIP from GitHub, or use Git to clone the repository. The first launch needs internet access to download the pinned browser and dependencies.
+Install a supported [Node.js](https://nodejs.org/) LTS release (22.13 or newer) with npm. Download and extract the source ZIP from GitHub, or clone the repository with Git. Open Terminal on macOS or Windows PowerShell in the source folder and run
 
 ```sh
-git clone https://github.com/cheuqar/quarslab-qa.git
-cd quarslab-qa
 node personal/start-source.mjs
 ```
 
-The launcher opens QA Hub in your browser and starts the local practice site. Stop it with Ctrl+C in the terminal or run `node personal/start-source.mjs stop` from the same checkout. See the [source guide](docs/source-quickstart.md) for data folders and manual startup. You can also [build the personal package on a Mac](personal/README.md#build-a-private-preview). Operators can use the [Linux Compose recipe](deploy/README.md).
+The first launch downloads pinned browser tools and Chromium, opens QA Hub in your browser and starts the local practice site. Stop it with Ctrl+C in the terminal or run `node personal/start-source.mjs stop` from the same source folder. See the [source guide](docs/source-quickstart.md) for Windows setup, data folders and manual startup. You can also [build the personal package on a Mac](personal/README.md#build-a-private-preview). Operators can use the [Linux Compose recipe](deploy/README.md).
 
-Mac and Windows are the personal edition's target platforms. The native launcher has been exercised on Apple silicon. Native Intel Mac and Windows x64 installer verification is pending. This release publishes source, with browser and runtime dependencies obtained from their upstream distributions.
+Mac and Windows are the personal edition's target platforms. The native launcher has been exercised on Apple silicon. The Windows x64 source launcher has been tested on Windows Server 2025 with a standard user account and automated Chromium. Windows 11 desktop launch and the Intel Mac installer still need native testing. This release publishes source, with browser and runtime dependencies obtained from their upstream distributions.
 
 ## Try the meal expense exercise
 

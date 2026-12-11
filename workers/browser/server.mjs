@@ -4,9 +4,9 @@ import { createReadStream } from 'node:fs';
 import { mkdir, mkdtemp, open, readFile, rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { chromium } from 'playwright';
-import { actionTypes, chooseSite, loadPolicy, loginInput, runIdPattern, sitePolicy, validateWriteScope } from './policy.mjs';
+import { actionTypes, chooseSite, loadPolicy, loginInput, presetSignInPath, runIdPattern, sitePolicy, validateWriteScope } from './policy.mjs';
 import { BrowserSession } from './session.mjs';
-import { inspectForms } from './site-preview.mjs';
+import { inspectForms, inspectPresetForms } from './site-preview.mjs';
 
 class RequestError extends Error {
   constructor(status, message) {
@@ -97,15 +97,28 @@ async function claimWrite(filename, identity) {
   }
 }
 
-async function probe(target, includeForms) {
+async function probe(target, { inspectForms: includeForms, inspectPresets } = {}) {
+  if (inspectPresets) {
+    if (!personal || target.policy.login) throw new RequestError(403, 'Preset inspection requires a local practice site.');
+    try {
+      presetSignInPath(target.policy.origin, target.url.pathname);
+    } catch (error) {
+      throw new RequestError(403, error.message);
+    }
+  }
+  const preset = target.policy.login?.mode === 'preset';
+  if (preset && !personal) throw new RequestError(403, 'Preset sign-in requires the local personal browser worker.');
   const scratch = await mkdtemp(resolve(root, 'probe-'));
-  const session = new BrowserSession({ browser, target, directory: resolve(scratch, 'browser'), allowWrites: false });
-  const checkedPage = target.policy.login ? { checkedPage: 'login' } : {};
+  const session = new BrowserSession({ browser, target, directory: resolve(scratch, 'browser'), allowWrites: false, inspectPresets });
+  const checkedPage = target.policy.login && !preset || inspectPresets ? { checkedPage: 'login' } : {};
   try {
-    const httpStatus = await session.start({ timeout: 15_000, probe: true });
+    const httpStatus = await session.start({ timeout: 15_000, probe: !preset });
     const reachable = httpStatus >= 200 && httpStatus < 300;
-    const forms = includeForms && reachable && !target.policy.login ? await inspectForms(session.page, target.policy.origin) : [];
-    return { status: reachable ? 'reachable' : 'site_http_error', httpStatus, ...checkedPage, ...(includeForms ? { forms } : {}) };
+    const result = { status: reachable ? 'reachable' : 'site_http_error', httpStatus, ...checkedPage };
+    if (reachable && preset) result.account = session.observedIdentity;
+    if (reachable && inspectPresets) result.presets = await inspectPresetForms(session.page);
+    if (includeForms && !inspectPresets) result.forms = reachable && !target.policy.login ? await inspectForms(session.page, target.policy.origin) : [];
+    return result;
   } catch {
     return { status: session.navigationIssue || 'site_unreachable', ...checkedPage };
   } finally {
@@ -126,7 +139,9 @@ const server = createServer(async (req, res) => {
     }
     if (url.pathname === '/probe' && req.method === 'POST') {
       const input = await readInput(req);
-      return reply(res, 200, await probe(admit(input), input.inspectForms === true));
+      return reply(res, 200, await probe(admit(input), {
+        inspectForms: input.inspectForms === true, inspectPresets: input.inspectPresets === true,
+      }));
     }
     if (url.pathname === '/sessions' && req.method === 'POST') {
       const input = await readInput(req);
