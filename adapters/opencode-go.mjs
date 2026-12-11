@@ -132,7 +132,7 @@ export function createGoModel({ apiKey, apiKeyFile, cli, cliSha256 } = {}) {
             authorization: 'Bearer ' + secret,
             'content-type': 'application/json',
             accept: 'text/event-stream',
-            'user-agent': 'quarslab-qa/0.1.0',
+            'user-agent': 'quarslab-qa/0.1.1',
             'x-opencode-session': sessionId
           },
           body: wire

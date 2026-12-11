@@ -198,6 +198,12 @@ Eurybia Technology Limited licenses the first-party source preview under Mozilla
 
 Keep the product license, applicable dependency notices and the source reference in newly built archives. Verify rights and notices against the actual bundle before distributing a binary.
 
+## ADR-034 Use the same starting-document evidence plan for review and execution
+
+For an observation limited to a starting document, freeze the displayed heading and every required subject label and value. The independent design review receives a projection of the fields the engine will verify together on one snapshot. It checks scope, record identity, source applicability and whether each separately labeled outcome can be measured. The comparison uses the saved source-backed expectation and the actual displayed value.
+
+The approved sign-in is verified before the document is observed. A step-only revision carries forward that approval binding and still needs its own design review. The review input indicates whether the binding exists while keeping local sign-in configuration private. This uses the existing saved case and evidence formats.
+
 ## Maintenance
 
 Use the [engineering lessons](../lessons.md) to choose regression checks. Keep evidence for the tested build, environment, failures, repairs and unverified capabilities in private records. Public documentation carries the reviewed lessons that apply more broadly.

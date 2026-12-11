@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
-import { comparableFieldName, digest, documentAdmission, isText, linkedCheckFindings, requireContract, requireCurrentDesign, StageError } from './contracts.mjs';
+import { comparableFieldName, digest, documentAdmission, isText, linkedCheckFindings, requireContract, requireCurrentDesign,
+  StageError, startingDocumentFields } from './contracts.mjs';
 import { allowsRequest, canUseRecordReference } from '../workers/browser/policy.mjs';
 
 const ACTIONS = new Set(['click', 'fill', 'select', 'check', 'uncheck', 'press', 'reopen']);
@@ -491,7 +492,7 @@ function verifiedIdentity(login, events, observed, origin) {
 
 async function documentEvidence(context, observations) {
   const { authorization, design, execution } = context;
-  const { documentObservation, testData, preconditions, sameRecordLookup } = design.testCase;
+  const { documentObservation, preconditions, sameRecordLookup } = design.testCase;
   if (!documentObservation) return;
   if (preconditions.length || sameRecordLookup || !documentAdmission(authorization, documentObservation, design.approvedDocumentIdentity)
       || digest(authorization) !== execution.authorizationDigest || execution.actions.length || execution.observations.length !== 1
@@ -506,10 +507,12 @@ async function documentEvidence(context, observations) {
       || !verifiedIdentity(authorization.sitePolicy.login, events, observed[0], authorization.sitePolicy.origin)) return null;
   const evidence = observations.get(observed[0].evidenceId);
   if (evidence?.sequence !== 1 || evidence.url !== authorization.url) return null;
-  const { heading } = documentObservation;
+  const { heading, subjectFields } = startingDocumentFields(design.testCase);
   if (evidence.title !== heading && evidence.headings?.filter(value => value === heading).length !== 1) return null;
-  if (!testData.length || testData.some(({ name, value }) => exactRecordField(evidence, name)?.value !== value)) return null;
-  return { id: evidence.id, readContext: testData.map(({ name, value }) => ({ name, evidenceId: evidence.id, source: 'labeled_field', label: name, value })) };
+  if (!subjectFields.length || subjectFields.some(({ label, value }) => exactRecordField(evidence, label)?.value !== value)) return null;
+  return { id: evidence.id, readContext: subjectFields.map(({ label, value }) => ({
+    name: label, evidenceId: evidence.id, source: 'labeled_field', label, value,
+  })) };
 }
 
 function measuredDocument(row, evidence, plan, document) {

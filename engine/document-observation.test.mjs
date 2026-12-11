@@ -6,16 +6,16 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { sitePolicy } from '../workers/browser/policy.mjs';
 import { digest, documentAdmission } from './contracts.mjs';
-import { createEngine } from './index.mjs';
+import { createEngine, reviseStep } from './index.mjs';
 
-const rule = 'The permit displays the assigned collection desk.';
+const rule = 'The collection desk for site code VEN-4 is North Annex.';
 const locator = { startLine: 1, endLine: 1 };
 const checksum = value => createHash('sha256').update(value).digest('hex');
 const context = {
   project: { id: 'practice' }, run: { id: 'read-permit', projectId: 'practice' },
   sources: [{ id: 'S1', documentId: 'instructions', version: 1, title: 'Permit rules', text: rule, sha256: checksum(rule), locator }],
   approvedDocumentIdentity: { account: 'Training Squad', role: 'Member', revision: 'preset-1' },
-  task: { question: 'Which desk does the permit display?', scope: 'Read the permit at its starting page only as Training Squad in the Member role. No clicks or other actions.',
+  task: { question: 'Which desk does the permit display?', scope: 'Read the Pickup permit for Permit number P-217 and Site code VEN-4 at its starting page only as Training Squad in the Member role. No clicks or other actions.',
     clarifications: [{ questions: ['Where was the issue status checked?'], answer: 'I confirmed issued status on the index during setup.' }] },
 };
 const citations = [{ id: 'S1', quote: rule, locator }];
@@ -25,7 +25,9 @@ const caseData = { title: 'Read an issued permit', preconditions: [],
   documentObservation: { heading: 'Pickup permit', account: 'Training Squad', role: 'Member', outcomes: [{ checkId: 'C1', label: 'Collection desk' }] } };
 const origin = 'http://127.0.0.1:14818';
 const url = origin + '/permit';
-function author({ draft = caseData, instruction = 'On the starting page, confirm the heading, {{data:Permit number}} and {{data:Site code}}. Then read the exact Collection desk value.', review } = {}) {
+const permitInstruction = 'On the starting page, confirm the heading, Permit number {{data:Permit number}} and Site code {{data:Site code}}. Then read the exact Collection desk value.';
+
+function author({ draft = caseData, instruction = permitInstruction, review } = {}) {
   const answers = {
     'source-knowledge': { rules: [{ statement: rule, citations }], questions: [] },
     scenario: { title: 'Issued pickup permit', objective: 'Check the visible collection desk.' },
@@ -46,7 +48,7 @@ function engine(answers, browser) {
     async complete(request) {
       const answer = answers[request.role];
       assert.ok(answer, request.role);
-      const result = typeof answer === 'function' ? answer(JSON.parse(request.messages[1].content)) : answer;
+      const result = typeof answer === 'function' ? answer(JSON.parse(request.messages[1].content), request.messages[0].content) : answer;
       return { text: JSON.stringify(result), receipt: { provider: 'fixture', role: request.role, sessionId: request.sessionId } };
     },
   } });
@@ -60,6 +62,59 @@ async function reviewDesign(engine, drafts = context) {
   assert.equal(reviewed.status, 'ok', JSON.stringify(reviewed.error));
   return { design, designReview: reviewed.data };
 }
+
+test('design review gets the frozen same-page evidence plan for new cases and revisions', async () => {
+  const confirmEvidence = (input, prompt) => {
+    assert.match(prompt, /Do not request duplicate subject entries under documentObservation/);
+    assert.deepEqual(input.startingDocumentEvidence, {
+      heading: 'Pickup permit',
+      subjectFields: [{ label: 'Permit number', value: 'P-217' }, { label: 'Site code', value: 'VEN-4' }],
+      outcomeFields: [{ checkId: 'C1', label: 'Collection desk' }],
+      registeredSignInPinned: true,
+    });
+    assert.deepEqual(input.testCase.documentObservation, caseData.documentObservation);
+    assert.deepEqual(input.testCase.testData, caseData.testData);
+    assert.match(input.testCase.steps[0].instruction, /Permit number "P-217" and Site code "VEN-4"/);
+    assert.equal(input.testCase.checks[0].citations[0].quote, rule);
+    return { verdict: 'proceed', findings: [], summary: 'The sign-in and same-page evidence establish the scope.' };
+  };
+  const qa = author({ review: confirmEvidence });
+  const fresh = await reviewDesign(qa);
+  assert.equal(fresh.designReview.verdict, 'proceed');
+  const revision = { ...context, run: { ...context.run, id: 'new-design' },
+    steering: { revision: { request: 'Clarify the wording and retain both identifiers.', priorTestData: caseData.testData } } };
+  const redesigned = await reviewDesign(qa, revision);
+  assert.equal(redesigned.designReview.verdict, 'proceed');
+  const stepRevision = { ...revision, run: { ...context.run, id: 'new-step' },
+    steering: { ...revision.steering, stepRevision: { stepId: 'P1', formerInstruction: fresh.design.testCase.steps[0].instruction } },
+  };
+  const design = reviseStep(fresh.design, stepRevision, 'Read the current page only. ' + fresh.design.testCase.steps[0].instruction);
+  assert.deepEqual(design.approvedDocumentIdentity, fresh.design.approvedDocumentIdentity);
+  const reviewed = await qa.reviewDesign({ ...stepRevision, design });
+  assert.equal(reviewed.status, 'ok', JSON.stringify(reviewed.error));
+  assert.equal(reviewed.data.verdict, 'proceed');
+});
+
+test('a projected document plan still needs independent approval of its subject and sign-in requirements', async () => {
+  const { documentObservation, testData } = caseData;
+  const { heading, account, outcomes } = documentObservation;
+  const cases = [
+    { testData: testData.slice(0, 1), issue: 'The case omits the required Site code.' },
+    { testData: [...testData, { name: 'Login role', value: 'Member' }], issue: 'The case tries to prove the login role on the permit.' },
+    { testData, documentObservation: { heading, account, outcomes }, issue: 'The explicit sign-in role is missing.' },
+  ];
+  for (const { issue, ...change } of cases) {
+    const draft = { ...caseData, ...change };
+    const qa = author({ draft, instruction: 'Read only the starting permit and observe Collection desk.', review(input) {
+      assert.deepEqual(input.startingDocumentEvidence.subjectFields, draft.testData.map(({ name, value }) => ({ label: name, value })));
+      assert.equal(input.testCase.documentObservation.role, draft.documentObservation.role);
+      return { verdict: 'revise', summary: issue, findings: [{ issue, severity: 'blocking', kind: 'unproven_precondition' }] };
+    } });
+    const { designReview } = await reviewDesign(qa);
+    assert.equal(designReview.verdict, 'revise');
+    assert.equal(designReview.findings[0].issue, issue);
+  }
+});
 
 test('stop an independently identified impossible setup recheck before admitting the browser', async (t) => {
   const draft = { ...caseData, documentObservation: undefined, preconditions: ['Confirm the permit was issued on the previous index page.'] };
@@ -114,13 +169,22 @@ test('bind the registered identity locally while preserving explicit historical 
   const qa = engine({
     'source-knowledge': { rules: [{ statement: rule, citations }], questions: [] },
     scenario: { title: 'Read permit', objective: 'Check collection desk.' },
-    'case-data': input => { privateIdentity(input); return draft; },
+    'case-data': (input, prompt) => {
+      privateIdentity(input);
+      assert.equal(input.registeredSignInAvailable, true);
+      assert.match(prompt, /These are sign-in requirements, never document fields/);
+      return draft;
+    },
     plan(input) {
       privateIdentity(input);
       return { steps: [{ id: 'P1', instruction: 'Check the same permit’s heading and labeled subject fields, then read Collection desk.' }],
         checkSteps: [{ checkId: 'C1', stepId: 'P1' }] };
     },
-    'design-review': input => { privateIdentity(input); return { verdict: 'proceed', findings: [], summary: 'Reviewed.' }; },
+    'design-review': input => {
+      privateIdentity(input);
+      assert.equal(input.startingDocumentEvidence.registeredSignInPinned, true);
+      return { verdict: 'proceed', findings: [], summary: 'Reviewed.' };
+    },
   });
   const { design, designReview } = await reviewDesign(qa, generic);
   assert.equal(designReview.verdict, 'proceed');
@@ -166,7 +230,8 @@ async function original(t, changes = {}) {
   const events = [
     { kind: 'open', url, runId: run.id, allowWrites: false },
     { kind: 'preset-sign-in', httpStatus: 303 },
-    { kind: 'identity-verified', account: changes.account ?? 'Training Squad', role: 'Member', url: origin + '/' },
+    ...(changes.missingIdentity ? [] : [{ kind: 'identity-verified', account: changes.account ?? 'Training Squad',
+      role: changes.role ?? 'Member', url: origin + '/' }]),
     ...(changes.action ? [{ kind: 'action', status: 'performed' }] : []),
     { kind: 'observation', url: pageURL, evidenceId: 'doc' },
     { kind: 'close', unknownWrite: false },
@@ -183,16 +248,25 @@ async function original(t, changes = {}) {
 test('only a verified starting document supports a separate labeled outcome', async t => {
   const missingSubject = [{ label: 'Permit number', value: 'P-217' }, { label: 'Collection desk', value: 'North Annex' }];
   const duplicateSubject = [...missingSubject, { label: 'Site code', value: 'VEN-4' }, { label: 'Site Code', value: 'VEN-4' }];
-  const wrongRole = [...missingSubject, { label: 'Other site code', value: 'VEN-4' }];
+  const wrongSubjectLabel = [...missingSubject, { label: 'Other site code', value: 'VEN-4' }];
+  const wrongRecord = [...missingSubject, { label: 'Site code', value: 'VEN-9' }];
+  const missingOutcome = [
+    ...caseData.testData.map(({ name, value }) => ({ label: name, value })),
+    { label: 'Applicant', value: 'North Annex' },
+  ];
   for (const [name, changes, wanted, code] of [
     ['matching result', {}, 'pass'],
     ['measured difference', { actual: 'South Annex' }, 'fail'],
     ['missing subject field', { fields: missingSubject }, 'inconclusive', 'unverified_start_document'],
-    ['same value under another label', { fields: wrongRole }, 'inconclusive', 'unverified_start_document'],
+    ['same value under another label', { fields: wrongSubjectLabel }, 'inconclusive', 'unverified_start_document'],
+    ['wrong record with matching permit number', { fields: wrongRecord }, 'inconclusive', 'unverified_start_document'],
     ['ambiguous subject field', { fields: duplicateSubject }, 'inconclusive', 'unverified_start_document'],
     ['wrong heading', { headings: ['Unrelated permit'] }, 'inconclusive', 'unverified_start_document'],
     ['wrong measured field', { label: 'Applicant' }, 'inconclusive', 'unverified_read_outcome'],
+    ['outcome missing despite matching value elsewhere', { fields: missingOutcome }, 'inconclusive', 'unverified_read_outcome'],
     ['wrong signed-in account', { account: 'Different Squad' }, 'inconclusive', 'unverified_start_document'],
+    ['wrong signed-in role', { role: 'Manager' }, 'inconclusive', 'unverified_start_document'],
+    ['missing sign-in evidence', { missingIdentity: true }, 'inconclusive', 'unverified_start_document'],
     ['missing original journal', { missingJournal: true }, 'inconclusive', 'unverified_start_document'],
     ['different page URL', { pageURL: origin + '/other' }, 'inconclusive', 'unverified_start_document'],
     ['a business action in the journal', { action: true }, 'inconclusive', 'unverified_start_document'],

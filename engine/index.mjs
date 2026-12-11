@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { checkEvidenceScopes, comparableFieldName, isText, citations, digest, parseModelJSON, requireContract, requireCurrentDesign,
-  StageError, strictSources, uniqueItems } from './contracts.mjs';
+  StageError, startingDocumentFields, strictSources, uniqueItems } from './contracts.mjs';
 import { boundaryData, requireBoundaryValue } from './boundary.mjs';
 import { systemPrompt } from './prompts.mjs';
 import { executeBrowser, reviewExecutionEvidence } from './execution.mjs';
@@ -212,6 +212,7 @@ export function reviseStep(design, context, stepId, instruction) {
     ...fixedDesign(context, context.sources), sourceKnowledge: design.sourceKnowledge,
     scenario: caseScenario(context, testCase, design.scenario),
     ...(design.boundary ? { boundary: design.boundary } : {}), testCase,
+    ...(testCase.documentObservation && design.approvedDocumentIdentity ? { approvedDocumentIdentity: design.approvedDocumentIdentity } : {}),
   };
   return { ...data, digest: digest(data) };
 }
@@ -343,7 +344,8 @@ export function createEngine({ model, browser } = {}) {
           data.scenario = scenario;
           const { rules, byRef } = selectableRules(sourceKnowledge, data);
           const designCase = await ask('case-data', {
-            ...input, sourceKnowledge: { ...sourceKnowledge, rules }, scenario, priorTestData: revision?.priorTestData
+            ...input, sourceKnowledge: { ...sourceKnowledge, rules }, scenario, priorTestData: revision?.priorTestData,
+            registeredSignInAvailable: Boolean(context.approvedDocumentIdentity),
           }, value => caseData(value, sourceMap, byRef, context));
           if (designCase.questions) {
             data.caseDataQuestions = designCase.questions;
@@ -443,12 +445,16 @@ export function createEngine({ model, browser } = {}) {
         if (context.steering?.boundaryCase) requireBoundaryValue(design.testCase, context.steering.boundaryCase);
         if (context.steering?.fixedTestInput) requireBoundaryValue(design.testCase, context.steering.fixedTestInput);
         const revision = context.steering?.revision;
+        const documentFields = startingDocumentFields(design.testCase);
         return ask('design-review', {
           task: context.task, revisionRequest: revision?.request, priorTestData: revision?.priorTestData,
           decisions: context.steering?.decisions, boundaryCase: context.steering?.boundaryCase,
           fixedTestInput: context.steering?.fixedTestInput,
           stepRevision: context.steering?.stepRevision,
-          sources: sourceInputs(exactVersionedSources(design, context.sources)), scenario: design.scenario, testCase: design.testCase
+          sources: sourceInputs(exactVersionedSources(design, context.sources)), scenario: design.scenario, testCase: design.testCase,
+          ...(documentFields ? { startingDocumentEvidence: {
+            ...documentFields, registeredSignInPinned: Boolean(design.approvedDocumentIdentity),
+          } } : {}),
         }, value => reviewData(value, design));
       });
     },

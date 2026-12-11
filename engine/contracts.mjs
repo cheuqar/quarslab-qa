@@ -18,6 +18,15 @@ export function isText(value) {
 
 export const comparableFieldName = name => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 
+export function startingDocumentFields({ documentObservation, testData }) {
+  if (!documentObservation) return;
+  return {
+    heading: documentObservation.heading,
+    subjectFields: testData.map(({ name, value }) => ({ label: name, value })),
+    outcomeFields: documentObservation.outcomes,
+  };
+}
+
 export function documentAdmission(authorization, document, approvedIdentity) {
   const { url, sitePolicy, allowWrites, allowedActions } = authorization ?? {};
   if (allowWrites !== false || !Array.isArray(allowedActions) || allowedActions.length || !sitePolicy) return false;
