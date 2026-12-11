@@ -4,6 +4,8 @@ Use QA Hub in your browser to turn business rules into test cases, review the ca
 
 **Public source preview** · Project owner **Eurybia Technology Limited** · [MPL-2.0](LICENSE)
 
+[Choosing a QA tool](docs/choosing-a-qa-tool.md) compares Personal Edition with enterprise platforms, self-hosted projects and coding-agent QA skills.
+
 ## Start from source
 
 Install a supported [Node.js](https://nodejs.org/) LTS release (22.13 or newer) with npm. Download and extract the source ZIP from GitHub, or clone the repository with Git. Open Terminal on macOS or Windows PowerShell in the source folder and run
