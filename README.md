@@ -33,7 +33,7 @@ Mac and Windows are the personal edition's target platforms. The native launcher
 
 </details>
 
-After practice, [set up a separate project](personal/README.md#try-your-first-case-and-switch-to-your-own-site) with your own approved test site and source documents. When a rule changes, [rerun selected cases, compare results and preview a report](personal/README.md#rerun-cases-and-share-a-report).
+For a second exercise, [test the Harbor Fern Claims Lab](personal/README.md#try-the-claims-lab). After practice, [set up a separate project](personal/README.md#try-your-first-case-and-switch-to-your-own-site) with your own approved test site and source documents. When a rule changes, [rerun selected cases, compare results and preview a report](personal/README.md#rerun-cases-and-share-a-report).
 
 ## Models and source documents
 
