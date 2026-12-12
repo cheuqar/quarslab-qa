@@ -213,6 +213,7 @@ The [tester guide](../testing-your-own-app.md) follows these decisions from the 
 - [ADR-038 · Bind existing records and issued references at execution](038-read-only-record-evidence.md)
 - [ADR-039 · Bind browser actions to current visible context](039-browser-observation-context.md)
 - [ADR-040 · Choose evidence before freezing a test](040-requirements-route.md)
+- [ADR-041 · Match record identifiers and reuse approved lookup folders](041-record-identifiers-and-lookup-folders.md)
 
 ## Maintenance
 

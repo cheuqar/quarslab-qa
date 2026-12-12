@@ -26,6 +26,7 @@ The first launch needs internet access to download pinned browser tools and Chro
 | Write tests before a site exists | [Import requirements and ask a question](docs/testing-your-own-app.md#design-a-test-without-a-site) | Check citations, exceptions and the separate design review. Download the design as printable HTML or JSON. |
 | Review a policy change | [Select documents from GitHub.com or GitLab.com](docs/knowledge/git-requirements.md) | Check the pinned commit and paths. Refresh manually to see changes and cases to revisit. |
 | Test an existing record | [Connect an approved test site](docs/testing-your-own-app.md#connect-a-site-and-start-read-only) | Look for the right record and field in the browser evidence, including when several rows have an **Open** button. |
+| Practice on a new site | [Try the nursery or ceramics studio](examples/first-encounter/README.md) | Design a check from one rule file, then start a disposable site. Inspect a record or request an allocation once. |
 
 ## Try the meal expense exercise
 
@@ -45,6 +46,16 @@ The first launch needs internet access to download pinned browser tools and Chro
 | HK$300.01 | An explanation is required. | A visible rejection matches the rule. A message alone cannot establish whether the server stored a record. |
 
 </details>
+
+## Practice before opening a site
+
+From the source folder, list the [first-encounter exercises](examples/first-encounter/README.md) without starting a server.
+
+```sh
+node examples/first-encounter/run.mjs
+```
+
+Choose one goal. Use only its matching rule file and the goal to design the test. Then follow the guide to launch a fictional nursery or ceramics studio on your computer. Use synthetic data only. Each site keeps its records in memory until you stop it. You can practice manually with Node.js alone. QA Hub uses its own model and browser setup.
 
 For a different workflow, try the [workshop lending site](examples/loans/README.md) or [read a fictional decision letter](docs/harbor-fern-claims-lab.md). The [earlier decision-letter retest](docs/harbor-fern-qa-hub-011-retest.md) documents the behavior of version 0.1.1.
 

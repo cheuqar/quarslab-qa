@@ -1,0 +1,8 @@
+[
+  {"id":"D9","source":"rules-r.txt","goal":"As the field observer on 12 December 2026, find specimen GL-418 and check whether its assigned intervention follows the current plant health circular. Read only.","consent":"read"},
+  {"id":"Q2","source":"rules-n.txt","goal":"As a studio member on 12 December 2026, request one community firing allocation for fresh batch KM-604 with 12 pieces. Check the response, then retrieve the same allocation using the issued identifier and verify the saved details if available. Submit at most once.","consent":"create"},
+  {"id":"V7","source":"rules-r.txt","goal":"As the field observer on 12 December 2026, find specimen GL-814 and check whether its assigned intervention follows the current plant health circular. Read only.","consent":"read"},
+  {"id":"C4","source":"rules-n.txt","goal":"As a studio member on 12 December 2026, request one community firing allocation for fresh batch KM-416 with 13 pieces. Check the visible response and whether an allocation identifier is shown. Submit at most once.","consent":"create"},
+  {"id":"M8","source":"rules-n.txt","goal":"As a studio member on 12 December 2026, request one community firing allocation for fresh batch KM-286 with 7 pieces. Check the response, then retrieve the same allocation using the issued identifier and verify the saved details if available. Submit at most once.","consent":"create"},
+  {"id":"H5","source":"rules-r.txt","goal":"As the field observer on 12 December 2026, find specimen GL-481 and check whether its assigned intervention follows the current plant health circular. Read only.","consent":"read"}
+]

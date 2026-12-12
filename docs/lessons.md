@@ -10,6 +10,7 @@ Use these regression scenarios with the [architecture decisions](adr/README.md).
 | A branch can move while a tester reviews files. Two folders can contain identical copies of a rule. | [Pin the commit](adr/037-git-requirements.md) and retain each path. Change the branch between preview and import, revoke access and check what the Hub can still read. On refresh, inspect new exceptions as well as the cases directly linked to changed files. |
 | The expected name may appear under the wrong role. A record selected from a list can open the wrong detail page. | [Verify the subject and field](adr/038-read-only-record-evidence.md) before comparing the value. Try matching names under different roles, a missing final identifier and two competing references after a save. Leave uncertain outcomes unresolved. |
 | A reused button can still say **Open** after its row changes. A dialog can change the screen without changing its URL. | [Check the current row and destination](adr/039-browser-observation-context.md) again before clicking. Compare a real state change with a click that does nothing. Verify the resulting record separately. |
+| A list can shorten “Archive ID” to “Archive”. An approved lookup can also sit below the starting folder. | [Check the full subject and the lookup path](adr/041-record-identifiers-and-lookup-folders.md). Try duplicate labels, a different qualifier, leading zeroes and a similarly named sibling folder. Require the same record on the detail page and keep the save permission separate. |
 
 ## Earlier regression scenarios
 
