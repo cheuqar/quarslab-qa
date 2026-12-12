@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f1f5fc">
-  <meta name="description" content="Calibrate QA Hub with a completed finance UAT. Explore three synthetic finance studies, including a design revised from independent review feedback.">
+  <meta name="description" content="Explore four finance UAT studies and learn to check source citations, compare revised designs and find missing requirements in QA Hub.">
   <title>Calibrate QA Hub with a finance UAT | quarslab QA</title>
   <link rel="icon" type="image/svg+xml" href="assets/mark.svg">
   <link rel="stylesheet" href="finance.css">
@@ -50,7 +50,7 @@
             <p class="annotation">Both full designs needed revision.</p>
           </div>
         </section>
-        <p class="scope"><strong>Personal development build d218c69.</strong> Independent AI reviewers assessed documents only. No ERP transaction ran, and no human signed off. These findings describe this development build only. <a class="next-study" href="#study-two">See the second finance study.</a> <a class="next-study" href="#review-revision">Check an AI revision.</a></p>
+        <p class="scope"><strong>Personal development build d218c69.</strong> Independent AI reviewers assessed documents only. No ERP transaction ran, and no human signed off. These findings describe this development build only. <a class="next-study" href="#study-two">See the second finance study.</a> <a class="next-study" href="#review-revision">Check an AI revision.</a> <a class="next-study" href="#check-coverage">Check for missing requirements.</a></p>
       </div>
     </div>
     <section class="wrap guide section" id="guide" aria-labelledby="guide-title">
@@ -396,6 +396,103 @@
           <p>These categories reflect the assessor’s interpretation. Eight findings do not imply eight distinct business errors. Recheck each blocker against the source before closing it.</p>
         </div>
         <p>All four saved versions reopened offline (4/4). All eight HTML and JSON exports of the original and revised designs were unchanged. Review covered the designs only. No ERP transactions ran and no human signed off.</p>
+      </details>
+    </section>
+
+    <section class="wrap follow-up" id="check-coverage" aria-labelledby="coverage-title">
+      <div class="study-intro">
+        <div>
+          <p class="study-tally"><mark>In development</mark></p>
+          <h2 id="coverage-title">What did the design miss?</h2>
+        </div>
+        <div>
+          <p>This guide covers local development build <code>aa76bff</code>. <strong>The current public download does not include these features.</strong></p>
+          <p>Open <strong>Case design and independent review</strong> in QA Hub. A model’s review of the design still leaves business acceptance to a human.</p>
+        </div>
+      </div>
+      <p class="study-caution"><strong>More links didn’t prevent a worse decision.</strong> In the finance study, R1 linked checks to 15 of 17 requirements, up from 13, yet its business score fell from 7/8 to 4/8. R2 scored 8/8 both times and still had an unsupported claim.</p>
+      <aside class="review-limit" aria-labelledby="coverage-example">
+        <h3 id="coverage-example">Try the insurance example</h3>
+        <p>The policy starts the clock at claim <strong>receipt</strong> and requires the insurer to record when it sends the acknowledgement. Suppose the revised step uses receipt but the expected result still uses <strong>approval</strong>. Keep the issue open. An approval date cannot prove receipt.</p>
+      </aside>
+      <div class="guide lessons">
+        <div>
+          <h3>If QA Hub created a revision</h3>
+          <p>In <strong>Compare reviews</strong>, look beside each original blocker. A link may point to a rule, scenario or other edit. Follow any edit link, such as <strong>View step</strong> or <strong>View check</strong>. If none appears, compare the saved versions manually.</p>
+          <p>Read the writer’s explanation separately. Check <strong>Fresh review</strong> for new issues. Verify each original finding even if it disappears. For <strong>Reviewer cited support</strong>, open the passage. Does it support the edit?</p>
+        </div>
+        <div>
+          <h3>What if there’s no revision?</h3>
+          <p>Check the original against both rules. Do the step and expected result use receipt? Does the test verify the recorded send time?</p>
+          <p>If a check is missing, record the gap and start new research. The writer cannot add checks. Ask the policy owner about unclear rules.</p>
+        </div>
+      </div>
+      <details class="design-review" open>
+        <summary>Check every requirement on either path</summary>
+        <div class="study-instructions">
+          <p>For a completed document design, expand <strong>Check the whole case</strong> even after <strong>Design reviewed</strong>. Counts cover only proposed requirements. Check each rule, step and expected result, or the source for an exclusion. Reread the original question and documents, especially if the list is incomplete or missing. If a link points to the wrong step, look for the same decision elsewhere in the case before recording a missing check.</p>
+          <p>For a revision, inspect <strong>Carried over</strong> and <strong>No direct match</strong> under <strong>Checks from the previous draft</strong>. Use <strong>Compare evidence and citations</strong> where available. If an assessment is missing, compare the versions manually. Recover unavailable passages and score each version separately.</p>
+        </div>
+      </details>
+      <p class="study-caution"><strong>Use QA Hub for the full comparison.</strong> Printable and JSON exports omit some details and may include private tips. Do not share them.</p>
+      <p class="study-caution"><strong>Both runs included one authorized revision.</strong> The model returned <strong>Revise → Revise</strong> in both. Neither run was retried. The path without a revision above is hypothetical.</p>
+      <details class="previous-research">
+        <summary>Compare the two coverage runs</summary>
+        <p id="coverage-scope">Two clean profiles tackled the same new synthetic finance task in the automated QA Hub on macOS. Both used build <code>aa76bff</code> and OpenCode Go <code>deepseek-v4.1-flash</code> with high reasoning effort. Neither received tips, steering or supplementary answers.</p>
+        <p id="coverage-key" class="study-key">The primary AI assessor scored each design against eight business criteria. <strong>Flagged claims</strong> count distinct unsupported or contradicted business claims out of all distinct assessable business claims in that design alone.</p>
+        <table class="profile-results design-table" role="table" aria-describedby="coverage-key coverage-limits">
+          <caption>Primary assessment and QA Hub counts, initial → revised</caption>
+          <colgroup><col></colgroup><colgroup span="2"></colgroup><colgroup span="2"></colgroup><colgroup span="2"></colgroup>
+          <thead role="rowgroup">
+            <tr role="row"><th scope="col" role="columnheader" rowspan="2">Profile</th><th scope="colgroup" role="columnheader" colspan="2">Criteria met</th><th scope="colgroup" role="columnheader" colspan="2">Flagged claims</th><th scope="colgroup" role="columnheader" colspan="2">QA Hub</th></tr>
+            <tr role="row"><th scope="col" role="columnheader">Initial</th><th scope="col" role="columnheader">Revised</th><th scope="col" role="columnheader">Initial</th><th scope="col" role="columnheader">Revised</th><th scope="col" role="columnheader">Linked to checks</th><th scope="col" role="columnheader">Blockers</th></tr>
+          </thead>
+          <tbody role="rowgroup" id="coverage-results">
+            <tr role="row">
+              <th role="rowheader" scope="row">R1</th>
+              <td role="cell"><span class="field-label" aria-hidden="true">Initial criteria met</span>7/8 <span class="rate">87.5%</span></td>
+              <td role="cell"><span class="field-label" aria-hidden="true">Revised criteria met</span>4/8 <span class="rate">50%</span></td>
+              <td role="cell"><span class="field-label" aria-hidden="true">Initial flagged claims</span>4/78 <span class="rate">5.13%</span></td>
+              <td role="cell"><span class="field-label" aria-hidden="true">Revised flagged claims</span>4/81 <span class="rate">4.94%</span></td>
+              <td role="cell"><span class="field-label" aria-hidden="true">Linked to checks</span>13/17 <span class="rate">→ 15/17</span></td>
+              <td role="cell"><span class="field-label" aria-hidden="true">Blockers</span>9 <span class="rate">→ 7</span></td>
+            </tr>
+            <tr role="row">
+              <th role="rowheader" scope="row">R2</th>
+              <td role="cell"><span class="field-label" aria-hidden="true">Initial criteria met</span>8/8 <span class="rate">100%</span></td>
+              <td role="cell"><span class="field-label" aria-hidden="true">Revised criteria met</span>8/8 <span class="rate">100%</span></td>
+              <td role="cell"><span class="field-label" aria-hidden="true">Initial flagged claims</span>1/80 <span class="rate">1.25%</span></td>
+              <td role="cell"><span class="field-label" aria-hidden="true">Revised flagged claims</span>1/82 <span class="rate">1.22%</span></td>
+              <td role="cell"><span class="field-label" aria-hidden="true">Linked to checks</span>17/17 <span class="rate">→ 17/17</span></td>
+              <td role="cell"><span class="field-label" aria-hidden="true">Blockers</span>4 <span class="rate">→ 0</span></td>
+            </tr>
+          </tbody>
+        </table>
+        <p><strong>Check the counts behind the percentages.</strong> The primary assessor flagged four claims in each R1 design and one in each R2 design. Both rates fell because the revisions contained more assessable claims. Neither drop shows fewer errors.</p>
+        <p id="coverage-limits">Each profile retained its 17 proposed requirements. Lists can differ. A link shows that a check addresses a listed requirement. It cannot establish completeness or replace the eight independent criteria.</p>
+        <p><strong>R1</strong> ended with one requirement marked not applicable, one with unverified coverage and seven blockers. <strong>R2</strong> ended with no blockers and two advisory comments. The model still returned <strong>Revise</strong>.</p>
+        <details class="previous-research">
+          <summary>How did the second AI assessor score the designs?</summary>
+          <p id="coverage-second-key">The two AI assessors scored the designs independently before seeing which versions went together or how the model reviewed them. They grouped claims differently and disagreed on when an extra condition changes a decision.</p>
+          <table class="profile-results round-table" role="table" aria-describedby="coverage-second-key">
+            <caption>Second assessment, initial → revised</caption>
+            <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Profile</th><th scope="col" role="columnheader">Criteria met</th><th scope="col" role="columnheader">Flagged claims</th></tr></thead>
+            <tbody role="rowgroup" id="coverage-second-results">
+              <tr role="row">
+                <th role="rowheader" scope="row">R1</th>
+                <td role="cell"><span class="field-label" aria-hidden="true">Criteria met</span>6/8 → 4/8</td>
+                <td role="cell"><span class="field-label" aria-hidden="true">Flagged claims</span>2/78 → 2/80</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">R2</th>
+                <td role="cell"><span class="field-label" aria-hidden="true">Criteria met</span>7/8 → 8/8</td>
+                <td role="cell"><span class="field-label" aria-hidden="true">Flagged claims</span>2/81 → 1/85</td>
+              </tr>
+            </tbody>
+          </table>
+        </details>
+        <p>All four versions reopened offline (4/4). All eight HTML and JSON exports matched (8/8). Only the designs were reviewed. No ERP transaction ran and no human signed off.</p>
+        <p class="study-key">Two runs of one synthetic task cannot establish general performance or show that one build is better than another.</p>
       </details>
     </section>
 
