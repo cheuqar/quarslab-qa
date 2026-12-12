@@ -1,15 +1,13 @@
-# ADR-043 · One personal workspace for one application
+# ADR-043 · Keep each application’s test history in its project
 
-**Status** Accepted for the next Personal Edition. The [current preview](../personal-edition.md) still supports projects.
+**Status** Accepted. See [Personal Edition](../personal-edition.md) for current capabilities and limits.
 
 ## Decision
 
-One tester chooses one system under test during initial setup. Open that workspace directly on return. Remove project management, switching and onboarding another application. This supersedes the site-switching goals in [ADR-002 and ADR-016](README.md).
+Personal Edition is designed for one tester evaluating one web application at a time. **Projects** lets the tester create, reopen and switch between projects. A tester can keep the meal exercise separate from work on other applications.
 
-Keeping one application's requirements, cases and evidence together lets a tester follow changes across releases without choosing a project each time. New builds, updated rules and repeat tests belong in the same workspace. Retain the sources and evidence for earlier runs. Keep different applications' histories separate when handling existing data.
+Keep related requirements, decisions, cases and evidence in the same project across builds. A tester can revisit the original sources and expectations or research a changed rule. Each rerun needs its own authorization and evidence. Earlier results retain the sources and observations used at the time.
 
-Offer a complete path through forms without requiring chat. Preserve model consent, independent review and authorization for each run. The choice of interface leaves the model requirements of each task intact.
+## Why this matters
 
-## Verification
-
-For the next source tag, prioritize the existing Apple silicon Mac, Linux and Windows Server. This supersedes the order in [ADR-001](README.md) for that tag. Record the actual build and environment for each check. Keep clean Mac and Windows 11 desktop checks open until verified separately. Leave execution of model-generated scripts disabled on Windows.
+A familiar label can mean different things on two sites. Keeping [tester notes](../project-memory.md) in their original project helps prevent accidental reuse. The tester chooses a note for a particular check and confirms the site and actions before execution. A note cannot grant permission to act.

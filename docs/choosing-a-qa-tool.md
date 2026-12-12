@@ -6,11 +6,13 @@ This guide reflects public documentation reviewed in December 2026. Use it to sh
 
 ## When quarslab QA fits
 
-Try quarslab QA Personal Edition if you work from business documents and need to hand over a result another tester can verify without writing a test script. In the local browser-based QA Hub, you check the source behind an expected result, review the case and authorize the browser run. Separate design and result reviews help you check the evidence. You can reopen the saved sources, observations and verdict after restarting QA Hub.
+Try [quarslab QA Personal Edition](personal-edition.md) to evaluate one web application at a time. Start with a business document and prepare a check another tester can verify without writing a test script. In the local browser-based QA Hub, you check the source behind an expected result, review the case and authorize the browser run. Separate design and result reviews help you check the evidence. You can reopen the saved sources, observations and verdict after restarting QA Hub.
 
 In the fictional claims exercise, a tester checks who should receive a payment on the original policy page. QA Hub reads the decision letter under the approved role, records the claim and policy identifiers and captures the payee field. A reviewer can reopen the original policy and browser observation to check the verdict. [Decision-letter walkthrough](harbor-fern-claims-lab.md#6-reopen-and-verify-the-evidence)
 
 The source preview needs Node.js and a first-run Chromium download. The Windows x64 source launcher was exercised on Windows Server 2025, and Windows 11 desktop launch still needs testing. Live OpenCode Go use was exercised through a signed-in OpenCode CLI. Live use of a Personal API key entered in QA Hub still needs verification. With an external model, approved inputs go to that service. [Start from source](../README.md#start-from-source) · [Model setup](../personal/README.md#model-settings)
+
+For a team testing a shared rule across multiple applications, [try quarslab QA Enterprise](enterprise.md). Its trial example checks whether a navigation repair preserves the original acceptance criteria and still reveals a real defect.
 
 ## Enterprise platforms
 

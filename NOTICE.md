@@ -10,7 +10,7 @@ SPDX-License-Identifier: MPL-2.0
 
 This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at [mozilla.org/MPL/2.0](https://mozilla.org/MPL/2.0/).
 
-This notice applies to the first-party source in this distribution, including application and worker code, tests, scripts, examples, documentation, and configuration. See the [full license](LICENSE). The OpenCode Go adapter includes an authorized adaptation of the ASTRA Operator Go integration.
+This notice applies to the first-party source in this distribution, including application and worker code, tests, scripts, examples, documentation, and configuration. See the [full license](LICENSE). The OpenCode Go adapter includes an authorized adaptation of an earlier Go integration.
 
 ## Third-party material included in the source tree
 

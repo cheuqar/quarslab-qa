@@ -1,5 +1,7 @@
 # Start QA Hub from source
 
+The source launcher runs on macOS and Windows x64. See [platform checks and limitations](personal-edition.md#platforms) or use the separate [Linux Compose guide](../deploy/README.md).
+
 Install a supported Node.js LTS release (22.13 or newer) with npm. Open Terminal on macOS or PowerShell on Windows in the cloned or extracted source directory and run
 
 ```sh
