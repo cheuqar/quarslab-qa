@@ -4,9 +4,13 @@ Each record preserves the context, choice, trade-offs and reasons to revisit it.
 
 ## ADR-001 Personal installation first (accepted)
 
+[ADR-043](043-personal-workspace.md) supersedes the platform order below for the next source tag.
+
 An individual tester should be able to install and launch the application with one command on a clean computer. macOS and Windows have equal priority. Add Linux if it can reuse the approach with little extra work. This supersedes earlier plans that prioritized Linux, administrator access or builds from source. Verify each native platform. Compare prerequisites, downloads, permissions, signing, restart and restore before settling on packaging. Container results cover the container environment.
 
 ## ADR-002 One-person QA Hub (accepted)
+
+[ADR-043](043-personal-workspace.md) supersedes the site-switching goal here and in ADR-016 for the next Personal Edition.
 
 Testers work in the browser to ask questions, check original documents, edit cases, approve scope and actions, and read results. Keep tables editable and evidence available for each check so the tester can see what the agent plans to change. The tester also completes first-time setup. Ask first-time users to install, change sites and reopen results. Record any engineering help they need. Managed services can handle enterprise identity, centralized governance, special networks and hosting. The basic workflow is usable without paid onboarding.
 
@@ -87,6 +91,8 @@ A same-record lookup can have complete action evidence that a reviewer cannot ci
 Give the reviewer verified observations, control states and field values from the current run. Let the reviewer decide their business meaning and keep the exact text and reasoning. Record which evidence was rejected and why. A review correction may reread evidence. The pinned expectation, previous result and submitted form stay fixed. Keep the result unresolved if evidence is insufficient. This adds verification and may add review requests. Restrict access to diagnostic materials.
 
 ## ADR-016 Use the local launcher for first use (accepted in P3)
+
+[ADR-043](043-personal-workspace.md) supersedes the recommendation to test switching applications in the next Personal Edition.
 
 Looking up a password file, launching a practice service separately and copying paths can prevent a new tester from getting started. Use the local launcher to provide short-lived, one-time sign-in. Keep manual sign-in as a fallback. Practice mode can create a project with original example sources and clearly defined permitted actions. Normal launch can run the hub alone.
 
@@ -215,6 +221,7 @@ The [tester guide](../testing-your-own-app.md) follows these decisions from the 
 - [ADR-040 · Choose evidence before freezing a test](040-requirements-route.md)
 - [ADR-041 · Match record identifiers and reuse approved lookup folders](041-record-identifiers-and-lookup-folders.md)
 - [ADR-042 · Keep tester notes separate from business rules](042-project-memory.md)
+- [ADR-043 · One personal workspace for one application](043-personal-workspace.md)
 
 ## Maintenance
 

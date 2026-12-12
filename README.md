@@ -4,6 +4,10 @@
 
 A meal policy says “over HK$300.” The form rejects exactly HK$300. Is the form wrong? QA Hub keeps the rule, the test you approved, what the browser saw and the review in one place. You can design the check before the site is ready.
 
+Personal Edition is designed for **one tester and one system under test (SUT)**. Choose your app and keep testing it as it changes. The preview still has **Projects**. The next version will open one workspace with no project management, project switching or setup for a second SUT. [See current capabilities and planned changes](docs/personal-edition.md).
+
+If your team needs advanced features to test multiple applications or manage shared work, [contact Eurybia Technology Limited to discuss an Enterprise trial](https://github.com/cheuqar/quarslab-qa/issues/new?title=Enterprise%20trial%20inquiry). **GitHub issues are public.** Ask for a private follow-up. Leave out personal details, internal or customer data, credentials and other secrets.
+
 **Source preview** · [First-encounter pilot](docs/first-encounter-pilot.md) · [Test your own app](docs/testing-your-own-app.md) · [Import from GitHub or GitLab](docs/knowledge/git-requirements.md) · [MPL-2.0](LICENSE) · Project owner **Eurybia Technology Limited**
 
 ## Start from source
@@ -75,7 +79,7 @@ You can [reuse, correct or withdraw a note](docs/project-memory.md#use-a-note-ag
 - **Sources.** Use UTF-8 text, Markdown, CSV, DOCX and XLSX. Text PDFs need [additional tools](docs/knowledge/native-source-reading.md). You can also connect an [existing WeKnora service](personal/README.md#optional-weknora-connection). Public imports from both hosted Git services have been exercised. Private grants have been tested with simulated services.
 - **Browser.** Give the worker approved pages and actions. It can use visible headings, labeled fields, rows and supported controls. A missing record ID or competing field labels can leave a check unresolved. Signed-in pages run with JavaScript disabled. See [site requirements and limits](docs/testing-your-own-app.md#where-the-browser-can-help).
 - **Models.** OpenCode Go has been exercised with a [signed-in CLI](docs/source-quickstart.md#use-an-existing-opencode-go-cli-session). Live dispatch with a Personal API key entered in the Hub still needs verification. Ollama and vLLM connections are experimental.
-- **Platforms.** Earlier launcher checks covered Apple silicon and a standard account on Windows Server 2025 x64. Windows 11 desktop and Intel Mac setup still need native verification. This preview provides source. [Private archive builds](personal/README.md#build-a-private-preview) and [Linux Compose](deploy/README.md) have separate setup instructions.
+- **Platforms.** The [next source tag](docs/personal-edition.md#platforms) prioritizes checks on the existing Apple silicon Mac, Linux and Windows Server. Clean Mac setup and Windows 11 desktop verification are pending. See the separate guides for [Linux Compose](deploy/README.md) and [private archive builds](personal/README.md#build-a-private-preview).
 
 In our [first-encounter pilot on two fictional sites](docs/first-encounter-pilot.md), the last build tested without assistance produced a correct, verifiable verdict on **1/6 tasks**. It caught the planted defect. Two independent AI reviewers flagged unsupported statements in the same **2/6 tasks**. The pilot predates project memory. Its six development tasks cannot predict performance on your site.
 
