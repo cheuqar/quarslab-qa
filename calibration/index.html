@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f1f5fc">
+  <meta name="description" content="Learn to check a new test design against a completed finance UAT. Explore four runs of one synthetic expense allocation task in a quarslab QA Personal development build.">
+  <title>Calibrate QA Hub with a finance UAT | quarslab QA</title>
+  <link rel="icon" type="image/svg+xml" href="assets/mark.svg">
+  <link rel="stylesheet" href="finance.css">
+  <script defer src="finance.js"></script>
+</head>
+<body id="top">
+  <a class="skip" href="#main">Skip to content</a>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></symbol>
+    <symbol id="external" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+  </svg>
+  <header class="sky">
+    <nav class="wrap" aria-label="Finance guide">
+      <a class="mast repository" href="https://github.com/cheuqar/quarslab-qa">
+        <span class="brand"><img src="assets/mark.svg" width="40" height="40" alt="">quarslab <span>QA</span></span>
+        <span class="repo-label">GitHub <svg class="icon" aria-hidden="true"><use href="#external"/></svg></span>
+      </a>
+    </nav>
+  </header>
+  <main id="main">
+    <div class="sky">
+      <div class="wrap opening">
+        <div class="opening-copy">
+          <h1>Calibrate QA Hub<br>with a <em>finance UAT.</em></h1>
+          <p>Choose a user acceptance test (UAT) your team has already completed. Use it to see which rules QA Hub gets right and where a tester needs to step in.</p>
+          <div class="actions">
+            <a href="#guide" class="primary">Follow the guide <svg class="icon down" aria-hidden="true"><use href="#arrow"/></svg></a>
+            <a href="#results" class="secondary">See the results <svg class="icon down" aria-hidden="true"><use href="#arrow"/></svg></a>
+          </div>
+        </div>
+        <section class="review" aria-labelledby="review-caption">
+          <div class="paper">
+            <h2 id="review-caption">Expense allocation</h2>
+            <p class="paper-meta">One synthetic task across four fresh profiles</p>
+            <dl>
+              <div><dt>Paused for a missing decision</dt><dd>4/4</dd></div>
+              <div><dt>Resumed after clarification</dt><dd>4/4</dd></div>
+              <div><dt>Completed a full design</dt><dd><mark>2/4</mark></dd></div>
+              <div><dt>Accepted by AI review</dt><dd class="marked">0/4
+                <svg viewBox="0 0 80 44" aria-hidden="true"><path pathLength="1" d="M63 5C37-2 2 7 3 24c1 23 69 21 73-1C80 4 42 1 16 12"/></svg>
+              </dd></div>
+            </dl>
+            <p class="annotation">Both full designs needed revision.</p>
+          </div>
+        </section>
+        <p class="scope"><strong>Personal development build d218c69.</strong> Independent AI reviewers assessed documents only. No ERP transaction ran, and no human signed off. These findings describe this development build only.</p>
+      </div>
+    </div>
+    <section class="wrap guide section" id="guide" aria-labelledby="guide-title">
+      <div class="guide-lede">
+        <h2 id="guide-title">Start with a result you trust.</h2>
+        <p>Pick an expense allocation case with a known exception. Your goal is to learn whether a second tester could reconstruct the expected result from the same sources.</p>
+        <a class="inline-link" href="https://github.com/cheuqar/quarslab-qa/blob/main/docs/testing-your-own-app.md#design-a-test-without-a-site">Design a test from documents <svg class="icon" aria-hidden="true"><use href="#external"/></svg></a>
+        <aside class="teaching" aria-labelledby="teaching-title">
+          <h3 id="teaching-title">Can you name the due date?</h3>
+          <p>In this teaching example, a document specifies a deadline in working days. It leaves out the start date and the working-day calendar. Keep the exact due date open.</p>
+          <blockquote>“Which date starts the count, and which working-day calendar applies?”</blockquote>
+          <p>Ask the policy owner. Once both facts are confirmed, count the days independently, check how the draft treats non-working days and verify the due date against the source.</p>
+        </aside>
+      </div>
+      <ol class="steps">
+        <li>
+          <h3>Keep the completed test aside.</h3>
+          <p>Keep its expected outcome, review notes and evidence as your reference. In QA Hub, create a project and import the approved source documents under <strong>Project knowledge</strong>. Use synthetic data and check what your model may receive.</p>
+        </li>
+        <li>
+          <h3>Ask the original business question.</h3>
+          <p>Start research without giving away the earlier result. Check the cited passages, effective dates and exceptions. Save the first attempt, including any open questions, before you reply.</p>
+        </li>
+        <li>
+          <h3>Separate a missing fact from a hint.</h3>
+          <p><strong>Factual clarification</strong> supplies a decision the sources leave open. Confirm it with the business owner, then answer in one sentence.</p>
+          <p><strong>Steering</strong> guides how to check the work. You might ask QA Hub to revisit the exceptions in a cited document. Keep the expected answer out of the hint.</p>
+        </li>
+        <li>
+          <h3>Compare the two versions.</h3>
+          <p>Check each criterion against the completed UAT. Trace each new business claim to a source or confirmed decision. Recheck the rules the first draft got right. Record missing steps, unsupported statements and open questions separately. Preserve both versions for review.</p>
+        </li>
+      </ol>
+    </section>
+
+    <section class="study" id="results" aria-labelledby="results-title">
+      <div class="wrap section">
+        <div class="results-heading">
+          <h2 id="results-title">What did the four runs show?</h2>
+          <p>All four paused for the missing decision. All four resumed after a one-sentence factual answer from the tester. Only two also received steering.</p>
+        </div>
+        <div class="outcome">
+          <table>
+            <caption>Design status after clarification</caption>
+            <thead><tr><th scope="col">Profile</th><th scope="col">Steering</th><th scope="col">Design status</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">C1</th><td>No</td><td>Complete, needs revision</td></tr>
+              <tr><th scope="row">G1</th><td>Yes</td><td>Incomplete</td></tr>
+              <tr><th scope="row">G2</th><td>Yes</td><td>Complete, needs revision</td></tr>
+              <tr><th scope="row">C2</th><td>No</td><td>Incomplete</td></tr>
+            </tbody>
+          </table>
+          <div>
+            <h3>What should you check next?</h3>
+            <p>Read the reasoning even when a draft looks complete. Each group had one complete design and one partial design. Both complete designs needed revision. AI review accepted none.</p>
+            <p><strong>G1</strong> received steering during research only. <strong>G2</strong> received it during research, step writing and review.</p>
+            <p>That difference limits comparisons. Four runs on one task cannot establish that steering helped or predict performance elsewhere.</p>
+          </div>
+        </div>
+        <p class="method"><strong>How the study ran.</strong> Each run used a fresh profile in an automated QA Hub on Personal development build <code>d218c69</code>. The model was <code>deepseek-v4.1-flash</code> via OpenCode Go with high reasoning effort. Independent AI assessment was blinded, with a separate recalculation.</p>
+      </div>
+    </section>
+
+    <section class="wrap section original" id="original" aria-labelledby="original-title">
+      <div>
+        <h2 id="original-title">What the original review recorded.</h2>
+        <p>Reviewers could compare five criteria across four profiles, giving <strong>20 judgments</strong>. Before clarification, 18 of the 20 passed. All 18 still passed after the answer <strong>(18/18)</strong>.</p>
+        <p>All eight saved versions reopened offline <strong>(8/8)</strong>. A reviewer could inspect the work again. Reopening a version tells you nothing about the accuracy of the design.</p>
+        <p class="note">These are the original counts after the tester’s answer. Keep them separate from the later comparison, which divided the text into claims using a different method.</p>
+      </div>
+      <div>
+        <table class="original-table">
+          <caption>Original assessment after clarification</caption>
+          <thead><tr><th scope="col">Profile</th><th scope="col">Unsupported or contradicted claims out of claims assessed</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">C1</th><td><span>3/72</span> <span class="rate">4.17%</span></td></tr>
+            <tr><th scope="row">G1</th><td><span>2/72</span> <span class="rate">2.78%</span></td></tr>
+            <tr><th scope="row">G2</th><td><span>3/71</span> <span class="rate">4.23%</span></td></tr>
+            <tr><th scope="row">C2</th><td><span>5/73</span> <span class="rate">6.85%</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="sky" id="compare" aria-labelledby="compare-title">
+      <div class="wrap section">
+        <div class="results-heading">
+          <h2 id="compare-title">How should you compare the drafts?</h2>
+          <p>A supplemental analysis split statements into claims the same way before and after clarification. It included partial drafts. Compare flagged claims within this table only.</p>
+        </div>
+        <div class="basis">
+          <h3>Five checks stay the same. Three change.</h3>
+          <p>At each stage all four drafts faced the same eight criteria. Only five apply unchanged across stages. The other three depend on what the tester has confirmed.</p>
+          <p><strong>Before the answer,</strong> the draft should leave the missing decision open. <strong>After the answer,</strong> the revision should apply that decision and assign responsibilities. A different score out of eight alone cannot tell you whether the draft got better or worse.</p>
+        </div>
+        <div class="analysis">
+          <div>
+            <table class="comparison">
+              <caption>Supplemental comparison by profile</caption>
+              <colgroup><col></colgroup><colgroup span="2"></colgroup><colgroup span="2"></colgroup>
+              <thead>
+                <tr><th scope="col" rowspan="2">Profile</th><th scope="colgroup" colspan="2">Criteria met</th><th scope="colgroup" colspan="2">Flagged claims</th></tr>
+                <tr><th scope="col">Before</th><th scope="col">After</th><th scope="col">Before</th><th scope="col">After</th></tr>
+              </thead>
+              <tbody>
+                <tr><th scope="row">C1</th><td><span>8/8</span> <span class="rate">100%</span></td><td><span>7/8</span> <span class="rate">87.5%</span></td><td><span>1/63</span> <span class="rate">1.59%</span></td><td><span>2/71</span> <span class="rate">2.82%</span></td></tr>
+                <tr><th scope="row">G1</th><td><span>8/8</span> <span class="rate">100%</span></td><td><span>8/8</span> <span class="rate">100%</span></td><td><span>2/65</span> <span class="rate">3.08%</span></td><td><span>3/73</span> <span class="rate">4.11%</span></td></tr>
+                <tr><th scope="row">G2</th><td><span>7/8</span> <span class="rate">87.5%</span></td><td><span>8/8</span> <span class="rate">100%</span></td><td><span>1/63</span> <span class="rate">1.59%</span></td><td><span>3/71</span> <span class="rate">4.23%</span></td></tr>
+                <tr><th scope="row">C2</th><td><span>7/8</span> <span class="rate">87.5%</span></td><td><span>6/8</span> <span class="rate">75%</span></td><td><span>4/65</span> <span class="rate">6.15%</span></td><td><span>5/72</span> <span class="rate">6.94%</span></td></tr>
+              </tbody>
+            </table>
+            <p class="note">Flagged claims are unsupported or contradicted business statements out of the distinct claims that could be assessed. Claim percentages are rounded to two decimal places.</p>
+          </div>
+          <div class="inspect">
+            <h3>Read a row like a tester.</h3>
+            <div class="selection" hidden>
+              <label for="profile">Inspect profile</label>
+              <select id="profile"><option>C1</option><option selected>G1</option><option>G2</option><option>C2</option></select>
+            </div>
+            <div role="status" aria-atomic="true" id="observation">
+              <p><strong>G1 met all eight checks at each stage, yet its design was incomplete.</strong> Three checks asked different questions after clarification. The revised draft had 3 flagged claims out of 73. A perfect score on these eight checks still leaves claims to verify.</p>
+            </div>
+          </div>
+        </div>
+        <div class="reading">
+          <h3>Which errors still need attention?</h3>
+          <p>All eight earlier claim errors remained, and five new ones appeared. Trace every new assertion to its source before accepting a revision.</p>
+          <p>The two paired comparisons pointed in different directions. After clarification, G1 had a higher flagged-claim rate than C1, while G2 had a lower rate than C2. These pairs do not establish a benefit from steering.</p>
+          <p>The original 18/18 counts only previously passed judgments that could be compared. This table counts all eight checks per profile at each stage, including partial drafts.</p>
+        </div>
+        <details class="definitions" id="method">
+          <summary>How is the hallucination rate calculated?</summary>
+          <p>Divide the number of unsupported or contradicted verifiable business claims by the number of distinct claims the reviewer could assess. Count repeated claims once. Track unknowns and omissions separately.</p>
+          <p>How you split a sentence into claims can change the counts. The original review kept its own figures. The supplemental analysis applied one way of splitting statements to both stages so that a before-and-after comparison was possible.</p>
+        </details>
+      </div>
+    </section>
+
+    <section class="wrap section close" aria-labelledby="next-title">
+      <h2 id="next-title">Try one case you know well.</h2>
+      <div>
+        <p>Ask a colleague to trace the draft back to the same documents. Agree on what needs revision and what evidence is still missing before you approve any browser check.</p>
+        <div class="actions">
+          <a class="primary" href="https://github.com/cheuqar/quarslab-qa">View on GitHub <svg class="icon" aria-hidden="true"><use href="#external"/></svg></a>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer class="sky">
+    <div class="wrap foot">
+      <p>© 2026 Eurybia Technology Limited</p>
+      <a href="https://github.com/cheuqar/quarslab-qa/blob/main/LICENSE">MPL-2.0</a>
+      <a href="#top">Back to top <svg class="icon up" aria-hidden="true"><use href="#arrow"/></svg></a>
+    </div>
+  </footer>
+</body>
+</html>
