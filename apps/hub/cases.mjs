@@ -83,6 +83,23 @@ export function caseStatus(run) {
 }
 
 export const caseParentId = (run) => run.rerun?.parentRunId ?? run.revision?.parentRunId;
+
+export function unknownEffect(run) {
+  return run?.execution?.result?.data?.terminal === 'effect_unknown' &&
+    !run.reconciliations?.some(({ status }) => status === 'record_reopened');
+}
+
+export function caseLineage(store, run) {
+  const visited = new Set();
+  while (run && !visited.has(run.id)) {
+    visited.add(run.id);
+    const parentId = caseParentId(run);
+    if (!parentId) break;
+    run = store.run(run.projectId, parentId);
+  }
+  return [...visited].at(-1);
+}
+
 export const isCase = (run) => Boolean(run.caseGroup || run.design?.result?.data?.testCase || run.revision?.kind === 'step' || run.rerun);
 
 export function listCases(project, runs, query = '', authorized = new Set(), restricted = new Set()) {

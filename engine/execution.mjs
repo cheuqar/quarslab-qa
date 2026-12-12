@@ -3,7 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { comparableFieldName, digest, documentAdmission, isText, linkedCheckFindings, readAdmission, requireContract, requireCurrentDesign,
   StageError, startingDocumentFields } from './contracts.mjs';
-import { checkReadAction, readBindings } from './read-bindings.mjs';
+import { checkReadAction, documentBindings, readBindings } from './read-bindings.mjs';
+import { checkedNotes } from './tester-notes.mjs';
 import { allowsRequest, canUseRecordReference } from '../workers/browser/policy.mjs';
 
 const ACTIONS = new Set(['click', 'fill', 'select', 'check', 'uncheck', 'press', 'reopen']);
@@ -208,12 +209,17 @@ function validEvidenceIds(value, references) {
 export async function executeBrowser(context, browser, ask) {
   requireAuthorizedRun(context);
   const { authorization, design, run, artifactDir } = context;
+  // A caption note proposes only the label pair. Keep its free prose away
+  // from the measurement. Procedural hints can inform read-only navigation.
+  const testerNotes = checkedNotes(context, { execution: true }).map(({ text, ...note }) =>
+    note.concept ? note : { ...note, text });
   requireContract(isAbsolute(artifactDir ?? ''), 'Execution requires the run-owned artifact directory.');
   const watchdog = AbortSignal.timeout(RUN_WATCHDOG_MS);
   const signal = context.signal ? AbortSignal.any([context.signal, watchdog]) : watchdog;
   const execution = {
     schema: 'astra-qa/execution/1', designDigest: design.digest, projectId: design.projectId,
     runId: run.id, authorizationDigest: digest(authorization), terminal: 'blocked',
+    ...(testerNotes.length ? { testerNoteRefs: design.testerNoteRefs } : {}),
     checks: design.testCase.checks.map(check => ({
       checkId: check.id, status: 'unobserved', observed: 'Execution did not collect a named observation.', evidenceIds: []
     })),
@@ -277,6 +283,7 @@ export async function executeBrowser(context, browser, ask) {
       const sameRecordInputs = await recordInputs(context, execution, before);
       const decision = await ask('browser-execution', {
         scenario: design.scenario, plan: design.testCase,
+        ...(testerNotes.length ? { testerNotes } : {}),
         ...(design.boundary ? { boundaryCase: design.boundary } : {}),
         authorized: { target: authorization.url, actions: authorization.allowedActions, writes: authorization.allowWrites === true, rationale: authorization.rationale },
         current: before, recentObservations: earlier.slice(-8).map(observationView),
@@ -553,7 +560,7 @@ function verifiedIdentity(login, events, observed, origin) {
     && identity.url === origin + login.identityPath : identity.label === login.accountLabel && identity.workspace === login.accountValue;
 }
 
-async function documentEvidence(context, observations) {
+async function documentEvidence(context, observations, notes) {
   const { authorization, design, execution } = context;
   const { documentObservation, preconditions, sameRecordLookup } = design.testCase;
   if (!documentObservation) return;
@@ -573,16 +580,33 @@ async function documentEvidence(context, observations) {
   const { heading, subjectFields } = startingDocumentFields(design.testCase);
   if (evidence.title !== heading && (evidence.topHeadings ?? evidence.headings)?.filter(value => value === heading).length !== 1) return null;
   if (!subjectFields.length || subjectFields.some(({ label, value }) => exactRecordField(evidence, label)?.value !== value)) return null;
-  return { id: evidence.id, readContext: subjectFields.map(({ label, value }) => ({
-    name: label, evidenceId: evidence.id, source: 'labeled_field', label, value,
-  })) };
+  return { id: evidence.id,
+    ...(notes.length ? { outcomes: documentBindings(design.testCase, evidence, notes) } : {}),
+    readContext: subjectFields.map(({ label, value }) => ({
+      name: label, evidenceId: evidence.id, source: 'labeled_field', label, value,
+    })) };
+}
+
+function consistentMapping(observation, proof) {
+  if (!proof.testerNote && observation.testerNote === undefined) return true;
+  return (observation.testerNote === undefined || digest(observation.testerNote) === digest(proof.testerNote ?? null))
+    && (observation.concept === undefined || observation.concept === proof.concept)
+    && (observation.method === undefined || observation.method === proof.method)
+    && (observation.section === undefined || observation.section === proof.section);
+}
+
+function documentOutcome(id, proof, heading) {
+  return { id, quote: proof.quote, source: proof.source, label: proof.label, concept: proof.concept,
+    method: proof.method, testerNote: proof.testerNote, heading, ...(proof.section ? { section: proof.section } : {}) };
 }
 
 function measuredDocument(row, evidence, plan, document) {
   if (!document || document.id !== evidence.id) return { code: 'unverified_start_document' };
-  const label = plan.documentObservation.outcomes.find(outcome => outcome.checkId === row.checkId)?.label;
+  const proof = (document.outcomes ?? plan.documentObservation.outcomes).find(outcome => outcome.checkId === row.checkId);
+  const label = proof?.label;
   const { observation, conditions } = row;
-  if (!label || observation.source !== 'labeled_field' || observation.label !== label || !readOutcomeSource(observation, evidence)) {
+  if (!label || observation.source !== 'labeled_field' || observation.label !== label || !readOutcomeSource(observation, evidence)
+      || !consistentMapping(observation, proof)) {
     return { code: 'unverified_read_outcome' };
   }
   if (conditions?.status !== 'confirmed' || !isText(conditions.reason) || !Array.isArray(conditions.data)
@@ -590,7 +614,33 @@ function measuredDocument(row, evidence, plan, document) {
     return { code: 'conditions_not_confirmed' };
   }
   return { data: [], readContext: document.readContext, navigationEvidenceIds: [],
-    observation: { id: evidence.id, quote: observation.quote, source: observation.source, label } };
+    observation: proof.testerNote ? documentOutcome(evidence.id, proof, plan.documentObservation.heading)
+      : { id: evidence.id, quote: observation.quote, source: observation.source, label } };
+}
+
+// Historical verification only. Rebuild the exact measured field and subject
+// from saved originals without asking a model or granting a new use of a note.
+export async function verifiedNoteMeasurements(context, review, notes) {
+  const result = new Map();
+  const { design, execution } = context;
+  const plan = design.testCase;
+  const verified = await verifiedObservations(context);
+  const byId = new Map(verified.map(row => [row.id, row]));
+  const navigation = await readOnlyNavigation(context, byId, evidenceTimeline(execution, verified));
+  const document = await documentEvidence(context, byId, notes);
+  const proofs = document ? document.outcomes.map(outcome => ({
+    checkId: outcome.checkId, readContext: document.readContext,
+    observation: documentOutcome(document.id, outcome, plan.documentObservation.heading),
+  })) : readBindings(plan, navigation, byId, notes).values();
+  for (const { checkId, readContext, observation } of proofs) {
+    if (!observation.testerNote) continue;
+    const recorded = review.checks.find(item => item.checkId === checkId);
+    if (recorded?.observation && digest(recorded.observation) === digest(observation)
+        && digest(recorded.conditions?.readContext ?? []) === digest(readContext)) {
+      result.set(checkId, { version: observation.testerNote.version, field: observation.concept, label: observation.label });
+    }
+  }
+  return result;
 }
 
 function verifiedReadContext(bindings, earlier, plan, refs, observations) {
@@ -796,6 +846,7 @@ function measuredOpinion(row, observations, timeline, plan, sameRecord, refs, fi
       (!selected || handle === selected) && proof.checkId === row.checkId && proof.observation.id === evidence.id
       && (!row.observation.label || row.observation.label === proof.observation.label)
       && (!row.observation.source || row.observation.source === 'labeled_field')
+      && consistentMapping(row.observation, proof.observation)
       && quote === proof.observation.quote);
     if (!match) return { code: 'unverified_read_outcome' };
     if (row.conditions?.status !== 'confirmed' || !isText(row.conditions.reason) || !Array.isArray(row.conditions.data)
@@ -951,17 +1002,19 @@ export async function reviewExecutionEvidence(context, ask) {
   requireContract(execution?.designDigest === design.digest && execution.runId === run.id && execution.projectId === project.id
     && design.runId === run.id && design.projectId === project.id && isAbsolute(context.artifactDir ?? ''),
   'Result review needs the same frozen run and the original evidence location.');
+  const testerNotes = checkedNotes(context, { execution: true });
+  if (testerNotes.length) requireAuthorizedRun(context);
   const observations = await verifiedObservations(context);
   const byId = new Map(observations.map(row => [row.id, row]));
   const actions = evidenceTimeline(execution, observations);
   const sameRecord = await recordEvidence(context, byId, actions);
   const navigation = await readOnlyNavigation(context, byId, actions);
-  const document = await documentEvidence(context, byId);
+  const document = await documentEvidence(context, byId, testerNotes);
   const checkEvidence = new Map(execution.checks.map(check => [check.checkId,
     new Set(check.status === 'observed' ? check.evidenceIds.filter(id => byId.has(id)) : [])]));
   const plan = design.testCase;
   const refs = reviewReferences(byId, plan, sameRecord);
-  refs.readBindings = readBindings(plan, navigation, byId);
+  refs.readBindings = readBindings(plan, navigation, byId, testerNotes);
   const handles = new Map([...refs.snapshots].map(([handle, id]) => [id, handle]));
   const sameRecordProof = sameRecord ? {
     preSaveSnapshot: handles.get(sameRecord.saveInputsEvidenceId),
@@ -982,11 +1035,13 @@ export async function reviewExecutionEvidence(context, ask) {
       actions: actions.map(({ target, controlRole, ...action }) => action),
       submissions,
       ...(plan.documentObservation ? { documentObservation: document
-        ? { verified: true, snapshot: handles.get(document.id) }
+        ? { verified: true, snapshot: handles.get(document.id),
+          ...(document.outcomes ? { outcomes: document.outcomes.map(outcome => ({ ...outcome, snapshot: handles.get(document.id) })) } : {}) }
         : { verified: false } } : {}),
       ...(plan.readTarget ? { readBindings: [...refs.readBindings].map(([binding, proof]) => ({
         binding, checkId: proof.checkId, snapshot: handles.get(proof.observation.id), label: proof.observation.label,
         quote: proof.observation.quote, concept: proof.observation.concept, method: proof.observation.method,
+        ...(proof.observation.testerNote ? { testerNote: proof.observation.testerNote } : {}),
         section: proof.observation.section, fieldRole: proof.observation.fieldRole,
         subjects: proof.readContext.map(({ evidenceId, ...subject }) => ({ ...subject, snapshot: handles.get(evidenceId) })),
       })) } : {}),

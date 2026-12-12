@@ -2,9 +2,11 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { digest, requireCurrentDesign } from '../../engine/contracts.mjs';
+import { verifiedNoteMeasurements } from '../../engine/execution.mjs';
 import { excerptText, isCurrentSourceReader, sha256, sourceLines } from '../../knowledge/index.mjs';
 import { caseSourceReferences, isCase } from './cases.mjs';
 import { RequestError } from './errors.mjs';
+import { guidanceRefs } from './notes.mjs';
 import { reportHtml, reportLabels } from './report-html.mjs';
 import { checkProofScope, needsBrowserJournal, browserJournalId, readbackReviewDetails, readbackReviewText } from './review-details.mjs';
 import { savedArtifacts } from './workflow.mjs';
@@ -236,7 +238,35 @@ async function readEvidence(root, run, row, selected, withheld, text) {
   return { record: { ...record, included: true, capture, exportedSha256: sha256(attachment) }, attachment, observation };
 }
 
-function checkResult(check, { design, designReview, execution, review, evidence, basis, withheld, linked, text, reviewDetails }) {
+// Historical sharing is distinct from permission to use a note again. Reopen
+// only the pinned version, even after a later correction or withdrawal.
+async function sharedMeasurements(run, store, evidence, artifactDir) {
+  const pins = guidanceRefs(run);
+  const design = run.design.result.data;
+  const designReview = run.designReview?.result?.data;
+  const execution = currentExecution(run);
+  const review = run.executionReview?.result?.data;
+  const { reviewDigest, ...decision } = designReview ?? {};
+  const unavailable = new Map();
+  if (!pins.length || !review?.checks?.some(check => check.observation?.testerNote)
+      || run.authorization?.allowWrites !== false || execution.terminal === 'effect_unknown'
+      || designReview?.verdict !== 'proceed' || designReview.designDigest !== design.digest || reviewDigest !== digest(decision)
+      || [design, designReview, execution].some(record => digest(record.testerNoteRefs ?? []) !== digest(pins))
+      || [...evidence.values()].some(item => item.record.state !== 'verified')) return unavailable;
+  const notes = [];
+  for (const ref of pins) {
+    if (!uuid.test(ref.id) || !Number.isSafeInteger(ref.version) || ref.version < 1) return unavailable;
+    const row = store.noteVersions(run.projectId, ref.id)[ref.version - 1];
+    const { digest: saved, ...note } = row ?? {};
+    if (!row || saved !== ref.digest || saved !== digest(note) || note.projectId !== run.projectId ||
+        note.id !== ref.id || note.version !== ref.version || note.action === 'withdrawn' || note.snapshotId !== run.snapshotId ||
+        note.siteRevision !== (run.authorization.sitePolicy?.revision ?? null)) return unavailable;
+    notes.push(row);
+  }
+  return verifiedNoteMeasurements({ design, execution, authorization: run.authorization, artifactDir }, review, notes);
+}
+
+function checkResult(check, { design, designReview, execution, review, evidence, basis, withheld, linked, text, reviewDetails, guided, measurements }) {
   const observed = execution?.checks?.find(item => item.checkId === check.id);
   const opinion = review?.checks?.find(item => item.checkId === check.id);
   const relevant = allCheckEvidence(observed, opinion);
@@ -246,7 +276,9 @@ function checkResult(check, { design, designReview, execution, review, evidence,
   const observationRef = outcome?.record;
   const quote = opinion?.observation?.quote;
   const snapshot = outcome?.observation;
-  const supportsQuote = Boolean(quote?.trim() && snapshot && [snapshot.text, snapshot.title,
+  const measured = measurements.get(check.id);
+  const claimed = opinion?.observation?.testerNote || opinion?.observation?.method === 'tester_note';
+  const supportsQuote = claimed ? Boolean(measured) : Boolean(quote?.trim() && snapshot && [snapshot.text, snapshot.title,
     ...snapshot.controls.filter(control => control && !control.sensitive).flatMap(control =>
       [control.name, String(control.checked ?? control.value ?? '')])].some(part => typeof part === 'string' && part.includes(quote)));
   const sources = (check.citations ?? []).map(basis);
@@ -266,15 +298,20 @@ function checkResult(check, { design, designReview, execution, review, evidence,
     observationState: observed?.blockedBy?.code === 'write_effect_unknown' ? 'effect_unknown' : observed?.blockedBy ? 'blocked' :
       observed?.status === 'observed' ? 'observed' : execution ? 'unobserved' : 'not_run',
     blocker: observed?.blockedBy ? fixedValue(observed.blockedBy.code, Object.keys(reportLabels.blocker)) ?? 'observation_unavailable' : null,
-    observation: show(observed?.observed),
+    // Free-form design and execution commentary can repeat private notes.
+    // Use the independently verified quote for the public observation.
+    observation: guided ? supportsQuote ? show(quote) : '' : show(observed?.observed),
     verdict: fixedValue(opinion?.verdict, ['pass', 'fail', 'inconclusive']),
     proof,
     currentVerdict: fixedValue(opinion?.verdict, ['pass', 'fail']) && proof === 'verified' ? opinion.verdict :
       opinion ? 'inconclusive' : null,
     observationScope: withheld ? null : observationScope,
     proofLimit: withheld ? null : limit,
-    designNotes: findings.map(({ issue }) => show(issue)).filter(Boolean),
-    reason: publicDetail || show(opinion?.reason),
+    designNotes: guided ? [] : findings.map(({ issue }) => show(issue)).filter(Boolean),
+    reason: guided ? '' : publicDetail || show(opinion?.reason),
+    ...(measured && proof === 'verified' ? { testerGuidance: {
+      method: 'tester_confirmed_label', version: measured.version, field: show(measured.field), label: show(measured.label),
+    } } : {}),
     reviewedQuote: supportsQuote ? show(quote) : '',
     reviewedObservation: observationRef?.handle ?? null,
     source: sources,
@@ -344,9 +381,16 @@ async function projectRun({ run, project, base, caseNumber, selection, projectKn
   const linked = planIntegrity === 'verified' && Boolean(run.authorization) && execution?.runId === run.id &&
     execution.projectId === run.projectId && execution.designDigest === design.digest &&
     execution.authorizationDigest === digest(run.authorization) && review?.designDigest === design.digest;
-  const reviewDetails = linked && !withheld ? await readbackReviewDetails(run, join(root, 'runs', run.id, 'artifacts')) : new Map();
+  const artifactDir = join(root, 'runs', run.id, 'artifacts');
+  const reviewDetails = linked && !withheld ? await readbackReviewDetails(run, artifactDir) : new Map();
+  const guided = guidanceRefs(run).length || design?.testerNoteRefs?.length ||
+    review?.checks?.some(check => check.observation?.testerNote || check.observation?.method === 'tester_note');
+  const measurements = guided && linked && !withheld ? await sharedMeasurements(run, selection.store, evidence, artifactDir) : new Map();
   const checks = (testCase?.checks ?? []).map(check => checkResult(check, { design, designReview, execution, review, evidence,
-    basis: checkBasis, withheld, linked, text, reviewDetails }));
+    basis: checkBasis, withheld, linked, text, reviewDetails, guided, measurements }));
+  const guidance = checks.some(check => check.testerGuidance) ? 'measured'
+    : review?.checks?.some(check => check.observation?.testerNote || check.observation?.method === 'tester_note') ? 'unverified'
+    : run.execution?.result?.calls?.some(call => call.testerNoteRefs?.length) ? 'provided' : 'selected';
   const recordedStatus = planState(run);
   const verdictCurrent = recordedStatus === 'pass' ? checks.length && checks.every(check => check.verdict === 'pass' && check.proof === 'verified') :
     recordedStatus === 'fail' ? checks.some(check => check.verdict === 'fail' && check.proof === 'verified') : true;
@@ -357,14 +401,15 @@ async function projectRun({ run, project, base, caseNumber, selection, projectKn
     snapshot: Number.isSafeInteger(snapshot?.number) ? snapshot.number : null,
     designState: planIntegrity, sourceRestriction: withheld,
     designReview: fixedValue(designReview?.verdict, ['proceed', 'revise', 'blocked']),
-    designReason: show(designReview?.summary),
-    designNotes: designReview?.designDigest === design?.digest ?
+    ...(guided && !withheld ? { testerGuidance: guidance } : {}),
+    designReason: guided ? '' : show(designReview?.summary),
+    designNotes: !guided && designReview?.designDigest === design?.digest ?
       (designReview?.findings ?? []).filter(finding => !finding.checkId).map(({ issue }) => show(issue)).filter(Boolean) : [],
     adoptedBasis: [...adoptedBasis.values()],
     targetBuild: run.authorization && declaredBuild?.provenance === 'operator_declared' ? show(declaredBuild.value) : '',
     executionStatus: verdictCurrent ? recordedStatus : 'inconclusive',
     resultVerdict: fixedValue(review?.verdict, ['pass', 'fail', 'inconclusive']),
-    resultSummary: show(review?.summary),
+    resultSummary: guided ? '' : show(review?.summary),
     started: Boolean(run.execution?.dispatched || execution),
     protectedView: Boolean(run.authorization?.sitePolicy?.login && execution),
     write: getWrite(execution, run.reconciliations?.at(-1), withheld),
@@ -442,11 +487,13 @@ export function createReports({ store, directory, projectKnowledge, password, co
         const [before, after] = [records[first].value, records[second].value];
         const canCompare = !before.sourceRestriction && !after.sourceRestriction;
         const current = canCompare && compare && await compare({ project, before: runs[first], after: runs[second], store, projectKnowledge });
+        const changedGuidance = canCompare && digest(guidanceRefs(runs[first])) !== digest(guidanceRefs(runs[second]));
         comparison = {
           before: first + 1, after: second + 1,
-          comparable: Boolean(current?.comparable),
+          comparable: Boolean(current?.comparable) && !changedGuidance,
           reasons: !canCompare ? ['Sharing permissions for some sources or decisions cannot be confirmed.'] :
-            (current?.reasons ?? []).map(reason => clean(reason.text, 240)),
+            [...(current?.reasons ?? []).map(reason => clean(reason.text, 240)),
+              ...(changedGuidance ? ['Different tester guidance was selected for the two runs.'] : [])],
         };
       }
       const manifest = {

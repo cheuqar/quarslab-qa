@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { browseGit, gitLink, originalLimit, readGitFiles } from '../../knowledge/git.mjs';
-import { pinReadingView, prepareDocuments, readSourceView, sha256 } from '../../knowledge/index.mjs';
+import { isTesterNote, pinReadingView, prepareDocuments, readSourceView, sha256, testerNoteWarning } from '../../knowledge/index.mjs';
 import { isCase } from './cases.mjs';
 import { RequestError } from './errors.mjs';
 
@@ -79,6 +79,7 @@ async function prepare(store, project, browse, files, options, withSamples) {
     size += bytes.length;
     if (size > originalLimit) throw new RequestError(413, 'Select up to 23 MB of documents for one import.');
     if (listedSize !== undefined && listedSize !== bytes.length) throw stale();
+    if (isTesterNote(bytes)) throw new RequestError(422, testerNoteWarning);
     let document;
     try {
       [document] = prepareDocuments([{ name: path.split('/').at(-1), base64: bytes.toString('base64') }]);

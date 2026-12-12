@@ -3,6 +3,7 @@ import { checkEvidenceScopes, comparableFieldName, isText, citations, digest, pa
   StageError, startingDocumentFields, strictSources, uniqueItems } from './contracts.mjs';
 import { boundaryData, requireBoundaryValue } from './boundary.mjs';
 import { describesRole } from './read-bindings.mjs';
+import { checkedNotes, noteReference } from './tester-notes.mjs';
 import { systemPrompt } from './prompts.mjs';
 import { executeBrowser, reviewExecutionEvidence } from './execution.mjs';
 
@@ -266,7 +267,8 @@ export function verifyReviewedDesign(design, review, sources) {
   requireCurrentDesign(design);
   exactVersionedSources(design, sources);
   const { reviewDigest, ...decision } = review ?? {};
-  requireContract(review?.designDigest === design.digest && (!design.businessDigest || reviewDigest === digest(decision)),
+  requireContract(review?.designDigest === design.digest && (!design.businessDigest || reviewDigest === digest(decision))
+    && digest(review.testerNoteRefs ?? []) === digest(design.testerNoteRefs ?? []),
     'The independent review no longer matches the saved design.');
 }
 
@@ -294,7 +296,8 @@ function reviewData(value, design) {
   requireContract(verdict !== 'proceed' || findings.every(row => row.severity !== 'blocking'),
     'A review with unresolved blocking findings cannot proceed.');
   const summary = verdict !== value.verdict ? 'Revise this case before running it. A required condition or expected result lacks evidence for the approved scope.' : value.summary;
-  return sealReview({ designDigest: design.digest, verdict, findings, summary });
+  return sealReview({ designDigest: design.digest, verdict, findings, summary,
+    ...(design.testerNoteRefs?.length ? { testerNoteRefs: design.testerNoteRefs } : {}) });
 }
 
 function exactVersionedSources(design, supplied) {
@@ -313,6 +316,7 @@ function fixedDesign(context, sources) {
   return {
     schema: 'astra-qa/design/1',
     sourceInputDigest: digest(sources),
+    ...(context.testerNoteRefs?.length ? { testerNoteRefs: context.testerNoteRefs.map(noteReference) } : {}),
     ...(context.confirmationDigest ? { confirmationDigest: context.confirmationDigest } : {}),
     taskDigest: digest({ task: context.task, steering: context.steering ?? null }),
     runId: context.run.id,
@@ -365,10 +369,12 @@ export function retainReviewedDesign(design, review, parent, run, sources) {
     && Array.isArray(review.findings) && review.findings.every(({ severity }) => severity !== 'blocking')
     && design.testCase?.checks.length, 'Only the original independently reviewed design can be retained.');
   verifyReviewedDesign(design, review, sources);
-  const { digest: previousDigest, ...previous } = design;
+  // A frozen rerun retains business review. It has no consent to reuse or
+  // disclose personal guidance from the original execution.
+  const { digest: previousDigest, testerNoteRefs: oldNotes, ...previous } = design;
   const rebound = { ...previous, runId: run.id };
   const data = { ...rebound, digest: digest(rebound) };
-  const { reviewDigest, ...decision } = review;
+  const { reviewDigest, testerNoteRefs: oldReviewNotes, ...decision } = review;
   return { design: data, review: sealReview({ ...decision, designDigest: data.digest }), previousDigest };
 }
 
@@ -384,6 +390,7 @@ export function createEngine({ model, browser } = {}) {
       sessionIds.set(role, sessionId);
       const prompt = systemPrompt(role, Boolean(context.steering?.boundaryCase || context.design?.boundary), context.task?.designMode, input);
       const promptSha256 = digest(prompt);
+      const supplied = input.testerNotes?.length ? { testerNoteRefs: input.testerNotes.map(noteReference) } : {};
       const messages = [
         { role: 'system', content: prompt },
         { role: 'user', content: JSON.stringify(input) }
@@ -393,18 +400,19 @@ export function createEngine({ model, browser } = {}) {
         signal?.throwIfAborted();
         context.checkAuthority?.();
         let result;
-        const pending = { role, sessionId, promptSha256, usageStatus: 'unknown', status: 'in_progress', startedAt: new Date().toISOString() };
+        const pending = { role, sessionId, promptSha256, ...supplied, usageStatus: 'unknown', status: 'in_progress', startedAt: new Date().toISOString() };
         accountModel(pending);
         try {
           result = await model.complete({ role, sessionId, messages, signal, checkAuthority: context.checkAuthority });
         } catch (error) {
-          calls.push(error.receipt ? { ...error.receipt, promptSha256 } : { ...pending, status: 'interrupted' });
+          calls.push(error.receipt ? { ...error.receipt, promptSha256, ...supplied } : { ...pending, status: 'interrupted' });
           accountModel(null);
           throw error;
         }
-        const receipt = { ...result.receipt, promptSha256, outputSha256: digest(result.text) };
+        const receipt = { ...result.receipt, promptSha256, ...supplied, outputSha256: digest(result.text) };
         calls.push(receipt);
         accountModel(null);
+        if (context.testerNotes?.length) context.checkAuthority();
         try {
           const parsed = parseModelJSON(result.text);
           if (role === 'scenario' && Object.hasOwn(parsed, 'evidenceRoute')) {
@@ -448,8 +456,10 @@ export function createEngine({ model, browser } = {}) {
     research(context) {
       return stage(context, async ask => {
         const sourceMap = strictSources(context.sources);
+        const notes = checkedNotes(context, { research: true });
+        const { testerNotes, ...task } = context.task;
         return ask('research', {
-          ...context.task, sources: sourceInputs([...sourceMap.values()])
+          ...task, ...(notes.length ? { testerNotes: notes } : {}), sources: sourceInputs([...sourceMap.values()])
         }, value => {
           requireContract(isText(value.answer), 'The research answer is missing.');
           const findings = groundedFindings(value.findings, sourceMap);
@@ -463,6 +473,7 @@ export function createEngine({ model, browser } = {}) {
 
     design(context) {
       return stage(context, async ask => {
+        requireContract(!context.task.testerNotes, 'Design the expected outcomes from approved sources without tester notes.');
         const sourceMap = strictSources(context.sources);
         if (!sourceMap.size) {
           throw new StageError('missing_sources', 'Select original source excerpts for the confirmed QA scope.', 'blocked');
@@ -593,7 +604,9 @@ export function createEngine({ model, browser } = {}) {
         if (context.steering?.fixedTestInput) requireBoundaryValue(design.testCase, context.steering.fixedTestInput);
         const revision = context.steering?.revision;
         const documentFields = startingDocumentFields(design.testCase);
+        const testerNotes = checkedNotes(context);
         return ask('design-review', {
+          ...(testerNotes.length ? { testerNotes } : {}),
           task: context.task, revisionRequest: revision?.request, priorTestData: revision?.priorTestData,
           decisions: context.steering?.decisions, boundaryCase: context.steering?.boundaryCase,
           fixedTestInput: context.steering?.fixedTestInput,

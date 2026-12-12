@@ -4,7 +4,8 @@ import { createServer } from 'node:http';
 import { canConfirmPdfRows, isCurrentSourceReader, pdfRowChoice, pinConfirmedPdfRow, publishDocuments, readOriginal,
   readSourceView, sha256, sourceLines } from '../../knowledge/index.mjs';
 import { readPdfRowPage } from '../../knowledge/reader/pdf.mjs';
-import { caseSourceReferences, decisionOptions, isCase, listCases } from './cases.mjs';
+import { caseParentId, caseSourceReferences, decisionOptions, isCase, listCases } from './cases.mjs';
+import { changeNote, noteMarkdown, noteView } from './notes.mjs';
 import { createProjectKnowledge } from './knowledge.mjs';
 import { createSample } from './onboarding.mjs';
 import { designCsp, designHtml } from './design-export.mjs';
@@ -25,6 +26,8 @@ const securityHeaders = {
 const assetFiles = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/cases.js': ['cases.js', 'text/javascript; charset=utf-8'],
+  '/memory.js': ['memory.js', 'text/javascript; charset=utf-8'],
+  '/memory.css': ['memory.css', 'text/css; charset=utf-8'],
   '/reruns.js': ['reruns.js', 'text/javascript; charset=utf-8'],
   '/reruns.css': ['reruns.css', 'text/css; charset=utf-8'],
   '/report.js': ['report.js', 'text/javascript; charset=utf-8'],
@@ -76,12 +79,13 @@ function projectView(project, store) {
     project.knowledgeRevocations?.includes(JSON.stringify([connection.origin, connection.kbId]))).map(({ id }) => id));
   return {
     ...project,
+    ...noteView(store, project),
     snapshots: project.snapshots.map((snapshot) => restrictedSnapshots.has(snapshot.id) ?
       { ...snapshot, sources: [], revoked: true } : { ...snapshot,
         sources: snapshot.sources.map((source) => isCurrentSourceReader(source) ? source : { ...source, readerOutdated: true }),
       }),
-    runs: store.runs(project.id).map(({ id, snapshotId, active, createdAt, research, revision, caseGroup, executionReview }) => ({
-      id, snapshotId, active, createdAt,
+    runs: store.runs(project.id).map(({ id, snapshotId, active, createdAt, research, revision, rerun, caseGroup, executionReview }) => ({
+      id, snapshotId, active, createdAt, parentRunId: caseParentId({ revision, rerun }),
       question: project.snapshots.find((snapshot) => snapshot.id === snapshotId)?.connection ? 'WeKnora research' :
         research[0]?.question ?? (revision ? `Revision · ${revision.scope}` : caseGroup ? `${caseGroup.field} ${caseGroup.value}` : ''),
       verdict: executionReview?.result?.data?.verdict,
@@ -309,6 +313,29 @@ export async function createHub({
     const [, api, group, projectId, category, recordId, operation, artifactId] = path.split('/');
     const project = api === 'api' && group === 'projects' && store.project(projectId ?? '');
     if (!project) throw new RequestError(404, 'This project or item could not be found.');
+    if (category === 'notes') {
+      const pathLength = path.split('/').length;
+      if (method === 'GET' && pathLength === 5) {
+        const params = new URL(request.url, 'http://hub.invalid').searchParams;
+        const run = params.has('runId') ? store.run(projectId, params.get('runId')) : undefined;
+        if (params.has('runId') && !run) throw new RequestError(404, 'This run could not be found.');
+        return send(response, 200, noteView(store, project, run, params.get('q')?.trim()));
+      }
+      if (method === 'GET' && pathLength === 7 && recordId && operation) {
+        const text = noteMarkdown(store, project, recordId, operation);
+        return send(response, 200, Buffer.from(text), {
+          'Content-Type': 'text/markdown; charset=utf-8',
+          'Content-Disposition': `attachment; filename="tester-note-${recordId}-v${operation}.md"`,
+        });
+      }
+      if (method === 'POST' && (pathLength === 5 || pathLength === 7 && recordId && ['revise', 'withdraw'].includes(operation))) {
+        const body = await readBody(request);
+        assertSession();
+        const note = changeNote(store, store.project(projectId), recordId, operation, body, [password, session]);
+        return send(response, recordId ? 200 : 201, note);
+      }
+      throw new RequestError(404, 'This tester note action could not be found.');
+    }
     if (!category && method === 'GET') {
       return send(response, 200, { ...projectView(project, store), browserSite: sites.view(projectId),
         knowledgeService: projectKnowledge.capabilities() });
@@ -547,7 +574,9 @@ export async function createHub({
       }
       const family = run.caseIds?.length
         ? listCases(project, run.caseIds.map((id) => store.run(projectId, id)).filter(Boolean), '', new Set(run.caseIds)) : undefined;
+      const current = store.project(projectId);
       return send(response, 200, { ...run, sourceIntegrity, integrity: Object.fromEntries(integrity),
+        ...noteView(store, current, run), ...workflow.guidanceState(current, run, sourceIntegrity),
         designQuestions: designClarificationQuestions(run),
         decisionOptions: choices, caseFamily: family });
     }

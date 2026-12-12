@@ -6,7 +6,9 @@ import { actionTypes as browserActions, loginInput } from '../../workers/browser
 import { retainReviewedDesign, reviseStep, verifyReviewedDesign } from '../../engine/index.mjs';
 import { designExport } from './design-export.mjs';
 import { digest, documentAdmission, readAdmission, StageError } from '../../engine/contracts.mjs';
-import { addDecisionSources, caseResearchSources, decisionInputs, decisionOptions, makeDecision, selectedDecisions, sourceKey, studyId } from './cases.mjs';
+import { addDecisionSources, caseLineage, caseResearchSources, decisionInputs, decisionOptions, makeDecision,
+  selectedDecisions, sourceKey, studyId, unknownEffect } from './cases.mjs';
+import { checkGuidance, guidanceConcepts, guidanceRefs, noteRefs, selectedNotes, testerInputs } from './notes.mjs';
 import { RequestError, requiredText } from './errors.mjs';
 
 export { RequestError, requiredText } from './errors.mjs';
@@ -164,11 +166,40 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
 
   async function runEngine(run, operation, method, context) {
     const decisionIds = method === 'research' ? operation.decisionIds : run.confirmation?.decisions?.map(({ id }) => id);
+    const refs = method === 'research' ? operation.noteRefs : guidanceRefs(run);
+    const checkAuthority = () => {
+      if (decisionIds?.length) checkDecisionAuthority(run, decisionIds);
+      try {
+        return selectedNotes(store, run, refs);
+      } catch (error) {
+        if (!(error instanceof RequestError)) throw error;
+        throw new StageError('note_unavailable', error.message, 'blocked');
+      }
+    };
+    const noteFailure = (error, result) => {
+      if (!['decision_unavailable', 'note_unavailable'].includes(error.code)) throw error;
+      // A change during dispatch cannot turn a provisional response into
+      // an approved finding. Retain call accounting and browser evidence.
+      const failure = { status: 'blocked', data: method === 'execute' ? result?.data ?? null : null,
+        calls: result?.calls ?? [], error: { code: error.code, message: error.message } };
+      endOperation(operation, failure);
+      store.replaceRun(run);
+      return failure;
+    };
+    if (refs?.length) {
+      let selected;
+      try { selected = checkAuthority(); } catch (error) { return noteFailure(error); }
+      context.testerNoteRefs = noteRefs(selected);
+      if (['research', 'reviewDesign', 'execute', 'reviewExecution'].includes(method)) {
+        context.testerNotes = testerInputs(selected);
+        if (method === 'research') context.task.testerNotes = context.testerNotes;
+      }
+    }
     operation.dispatched = true;
     store.replaceRun(run);
     const outcome = await engine[method]({
       ...context,
-      ...(decisionIds?.length ? { checkAuthority: () => checkDecisionAuthority(run, decisionIds) } : {}),
+      ...(decisionIds?.length || refs?.length ? { checkAuthority } : {}),
       onProgress(update) {
         const progress = operation.progress ??= {};
         if (update.calls) {
@@ -186,6 +217,9 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
         store.replaceRun(run);
       },
     });
+    if (refs?.length) {
+      try { checkAuthority(); } catch (error) { return noteFailure(error, outcome); }
+    }
     endOperation(operation, outcome);
     store.replaceRun(run);
     return outcome;
@@ -320,6 +354,7 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
     const login = site?.login;
     const approvedDocumentIdentity = login ? { account: login.accountValue, role: login.role, revision: site.revision } : undefined;
     return { ...publicEngineContext(project, run), task, sources, steering, signal, approvedDocumentIdentity,
+      ...(guidanceRefs(run).length ? { testerNoteRefs: guidanceRefs(run) } : {}),
       confirmationDigest: confirmationDigest(run) };
   }
 
@@ -328,7 +363,9 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
     const review = run.designReview?.result?.data;
     if (run.design?.result?.status !== 'ok' || run.designReview?.result?.status !== 'ok' ||
         !design?.confirmationDigest || !review?.reviewDigest || design.runId !== run.id || design.projectId !== run.projectId ||
-        confirmationDigest(run) !== design.confirmationDigest) {
+        confirmationDigest(run) !== design.confirmationDigest ||
+        digest(guidanceRefs(run)) !== digest(design.testerNoteRefs ?? []) ||
+        digest(guidanceRefs(run)) !== digest(review.testerNoteRefs ?? [])) {
       throw new RequestError(409, 'This case needs a verified design, confirmed scope and independent review.');
     }
     try {
@@ -336,6 +373,94 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
     } catch {
       throw new RequestError(409, 'The design, review or selected excerpts failed an integrity check.');
     }
+  }
+
+  function checkGuidanceParent(project, parent) {
+    assertIdle(parent);
+    if (parent.rerun) throw new RequestError(409, 'Open a reviewed case outside the rerun list.');
+    if (parent.snapshotId !== project.snapshots.at(-1)?.id) {
+      throw new RequestError(409, 'Use current research to confirm the changed business sources first.');
+    }
+    if (parent.designReview?.result?.data?.verdict !== 'proceed') {
+      throw new RequestError(409, 'Resolve the open questions and complete the independent design review first.');
+    }
+    checkedReview(parent);
+    confirmedDecisions(parent);
+    const { testCase, approvedDocumentIdentity } = parent.design.result.data;
+    if (!guidanceConcepts(testCase).length || testCase.sameRecordLookup) {
+      throw new RequestError(409, 'Guided attempts are available for read-only record and document checks.');
+    }
+    if (approvedDocumentIdentity && approvedDocumentIdentity.revision !== store.browserSite(project.id)?.revision) {
+      throw new RequestError(409, 'The registered document account has changed. Confirm it in a new design.');
+    }
+    const root = caseLineage(store, parent);
+    if (store.possibleUnknownWrites(project.id).some(run => unknownEffect(run) && caseLineage(store, run) === root)) {
+      throw new RequestError(409, 'A related case has an unconfirmed write. Reopen that run in read-only mode first.');
+    }
+  }
+
+  function guidanceState(project, run, sourceIntegrity) {
+    const plan = run.design?.result?.data?.testCase;
+    let guidanceReason = null;
+    let guidanceBlockedReason = null;
+    const refs = guidanceRefs(run);
+    if (run.confirmation) {
+      try {
+        checkGuidanceParent(project, run);
+        if (Object.values(sourceIntegrity).some(value => ['missing', 'mismatch', 'outdated'].includes(value))) {
+          guidanceReason = 'Check the saved originals and reading copies before starting another attempt.';
+        }
+      } catch (error) {
+        if (!(error instanceof RequestError)) throw error;
+        guidanceReason = error.message;
+      }
+    }
+    if (refs.length) {
+      try {
+        const notes = selectedNotes(store, run, refs);
+        if (plan) checkGuidance(plan, notes);
+      } catch (error) {
+        if (!(error instanceof RequestError)) throw error;
+        guidanceBlockedReason = error.message;
+      }
+    }
+    return { canStartGuidance: Boolean(run.confirmation && !guidanceReason), guidanceReason,
+      guidanceConcepts: guidanceConcepts(plan), guidanceReadOnly: refs.length > 0, guidanceBlockedReason };
+  }
+
+  function guidedRevision(project, parent, body) {
+    checkGuidanceParent(project, parent);
+    const prior = parent.design.result.data;
+    if (body.designDigest !== prior.digest || body.allowModel !== true ||
+        ['scope', 'change', 'stepId', 'instruction', 'allowWrites', 'expected'].some(key => Object.hasOwn(body, key))) {
+      throw new RequestError(409, 'Review the original case and confirm a new independent review without changing the business test.');
+    }
+    const run = newRun(project, parent.snapshotId, {
+      kind: 'guidance', parentRunId: parent.id, scope: parent.confirmation.scope,
+      change: 'Use the selected tester notes to locate the approved fields.', priorDesignDigest: prior.digest,
+    });
+    const notes = selectedNotes(store, run, body.noteRefs);
+    if (!notes.length) throw new RequestError(400, 'Choose a tester note for this attempt.');
+    checkGuidance(prior.testCase, notes);
+    const modelConsent = modelSettings?.authorize(body);
+    run.confirmation = { ...parent.confirmation, confirmedAt: timestamp(), noteRefs: noteRefs(notes) };
+    run.decisionStudyId = studyId(parent);
+    if (parent.caseGroup) run.caseGroup = parent.caseGroup;
+    const steering = run.caseGroup ? { boundaryCase: run.caseGroup } : {};
+    const context = designContext(project, run, undefined, steering);
+    // Rebind the identity and consent. No authoring call or observed answer
+    // can replace the approved test data, checks, steps or expectations.
+    const { digest: previousDigest, ...retained } = prior;
+    const design = { ...retained, runId: run.id, testerNoteRefs: context.testerNoteRefs,
+      confirmationDigest: context.confirmationDigest, taskDigest: digest({ task: context.task, steering: context.steering }) };
+    run.design = beginOperation('design', modelConsent);
+    run.design.steering = steering;
+    endOperation(run.design, { status: 'ok', data: { ...design, digest: digest(design) }, calls: [] });
+    run.designReview = beginOperation('designReview', modelConsent);
+    run.active = 'designReview';
+    store.insertRun(run);
+    launch(run, signal => reviewDesign(project, run, { ...context, signal }, signal, run.designReview));
+    return run;
   }
 
   async function authoringReady(project, run, operation, signal) {
@@ -435,6 +560,7 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
   }
 
   return {
+    guidanceState,
     capabilities() {
       const capabilities = engine.capabilities();
       if (modelSettings) capabilities.model = modelSettings.view().current ? 'configured' : 'unavailable';
@@ -535,12 +661,18 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
         throw new RequestError(409, 'These questions no longer match the current research. Reopen the run to read the latest response.');
       }
       const question = retry ? recent.question : more ? more.question : requiredText(body.question, base ? 'Your answer' : 'Research question', 5000);
+      const refs = noteRefs(selectedNotes(store, run, retry ? recent.noteRefs : more ? more.noteRefs : body.noteRefs));
+      const includesNotes = turn => (turn?.noteRefs ?? []).every(pin =>
+        refs.some(ref => ref.id === pin.id && ref.version === pin.version && ref.digest === pin.digest));
+      if (!includesNotes(base)) {
+        throw new RequestError(409, 'Select the notes behind this response or ask a new question with the current notes.');
+      }
       const decisions = selectedDecisions(store, run, retry ? recent.decisionIds : more ? more.decisionIds : body.decisionIds);
       const chosenIds = new Set(decisions.map(({ id }) => id));
       if (base?.decisionIds?.some(id => !chosenIds.has(id))) {
         throw new RequestError(409, 'Select the business decisions used in this response. If a decision has changed, send a new follow-up using the current decisions.');
       }
-      const earlier = run.research.filter((turn) => turn.result?.status === 'ok'
+      const earlier = run.research.filter((turn) => turn.result?.status === 'ok' && includesNotes(turn)
         && (turn.decisionIds ?? []).every((id) => chosenIds.has(id)));
       const history = earlier.slice(-6);
       const clarification = base ? {
@@ -549,6 +681,7 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
       } : undefined;
       const turn = {
         ...beginOperation('research', modelConsent), question, sources: [], decisionIds: [...chosenIds],
+        ...(refs.length ? { noteRefs: refs } : {}),
         ...(more ? { moreFrom: more.id } : {}),
         ...(retry ? { retryOf: recent.id } : {}), ...(clarification ? { clarification } : {}),
       };
@@ -685,8 +818,13 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
       }
       const designMode = body.designMode ?? (store.browserSite(project.id)?.login ? 'registered' : 'requirements');
       if (!['requirements', 'registered'].includes(designMode)) throw new RequestError(400, 'Choose a supported design mode.');
+      const refs = noteRefs(selectedNotes(store, run, body.noteRefs));
+      if (refs.length && (body.coverage === 'boundary' || body.allowModel !== true)) {
+        throw new RequestError(400, 'Confirm model use and choose a single read-only case to use these notes.');
+      }
       run.confirmation = {
         designMode,
+        ...(refs.length ? { noteRefs: refs } : {}),
         question: turn.clarification?.originalQuestion ?? turn.question, scope, sources, researchTurnId: turn.id, confirmedAt: timestamp(),
         ...(turn.clarification?.answers.length ? { clarifications: turn.clarification.answers } : {}),
         ...(checked.length ? { checkedPdfExcerpts: checked } : {}),
@@ -708,6 +846,7 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
       }
       const modelConsent = modelSettings?.authorize(body);
       confirmedDecisions(run);
+      selectedNotes(store, run, guidanceRefs(run));
       (run.priorOperations ??= []).push(operation);
       if (stage === 'design') {
         generateDesign(project, run, modelConsent, run.design.steering
@@ -730,6 +869,10 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
         throw new RequestError(400, 'Confirm the revised scope and that the sources still apply.');
       }
       confirmedDecisions(parent);
+      if (body.kind === 'guidance') return guidedRevision(project, parent, body);
+      if (body.noteRefs !== undefined && (!Array.isArray(body.noteRefs) || body.noteRefs.length)) {
+        throw new RequestError(400, 'Use the guided attempt action to select notes for a reviewed case.');
+      }
       const modelConsent = modelSettings?.authorize(body);
       const prior = parent.design.result.data;
       const stepOnly = body.kind === 'step';
@@ -766,6 +909,7 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
 
       const run = newRun(project, parent.snapshotId, revision);
       run.confirmation = { ...parent.confirmation, scope, confirmedAt: timestamp() };
+      delete run.confirmation.noteRefs;
       if (clarificationOnly) {
         run.confirmation.clarifications = [...(parent.confirmation.clarifications ?? []), { questions, answer: change }];
         run.research = parent.research.map(turn => ({ ...turn, inherited: true }));
@@ -806,6 +950,13 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
       }
       const design = run.design.result.data;
       if (design.businessDigest || design.confirmationDigest) checkedReview(run);
+      const refs = guidanceRefs(run);
+      if (refs.length) {
+        checkGuidance(design.testCase, selectedNotes(store, run, refs));
+        if (body.allowWrites !== false || body.designDigest !== design.digest || body.allowModel !== true) {
+          throw new RequestError(409, 'Confirm the reviewed design and authorize read-only access for this guided attempt.');
+        }
+      }
       if (design.bindingPlan?.status === 'needs_confirmation') {
         throw new RequestError(409, 'This design can be exported. Automated saving needs a verified confirmation and same-record lookup first.');
       }
@@ -815,6 +966,9 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
       confirmedDecisions(run);
       const modelConsent = modelSettings?.authorize(body);
       const { url, policy } = sites.admit(project.id, body);
+      if (refs.length && (!policy.revision || policy.revision !== body.siteRevision)) {
+        throw new RequestError(409, 'Guided execution requires a reviewed project site and its current permissions.');
+      }
       let credentials;
       try {
         credentials = loginInput(policy.login, body.credentials);
@@ -864,7 +1018,7 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
         await mkdir(artifactDir, { recursive: true, mode: 0o700 });
         signal.throwIfAborted();
         if (!currentDecisionGate(run, run.execution)) return;
-        if (run.rerun) {
+        if (run.rerun || refs.length) {
           try {
             checkDispatch();
             sites.admit(project.id, body);

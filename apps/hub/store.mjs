@@ -18,6 +18,10 @@ export async function openStore(directory) {
       project_id TEXT NOT NULL REFERENCES projects(id), id TEXT NOT NULL, document TEXT NOT NULL,
       PRIMARY KEY (project_id, id)
     );
+    CREATE TABLE IF NOT EXISTS tester_notes (
+      project_id TEXT NOT NULL REFERENCES projects(id), id TEXT NOT NULL, version INTEGER NOT NULL,
+      document TEXT NOT NULL, PRIMARY KEY (project_id, id, version)
+    );
     CREATE TABLE IF NOT EXISTS runs (project_id TEXT NOT NULL REFERENCES projects(id),
       id TEXT NOT NULL, document TEXT NOT NULL, PRIMARY KEY (project_id, id));
     CREATE TABLE IF NOT EXISTS reruns (project_id TEXT NOT NULL REFERENCES projects(id),
@@ -116,6 +120,27 @@ export async function openStore(directory) {
     runs(projectId) {
       return parseAll(sql('SELECT document FROM runs WHERE project_id = ? ORDER BY rowid DESC').all(projectId));
     },
+    possibleUnknownWrites(projectId) {
+      return parseAll(sql(`SELECT document FROM runs WHERE project_id = ?
+        AND instr(document, 'effect_unknown') > 0`).all(projectId));
+    },
+    noteRuns(projectId) {
+      // Read receipts and reviewed bindings, without reloading every saved
+      // browser observation, source excerpt or execution history into JS.
+      return parseAll(sql(`SELECT json_object(
+        'id', id, 'rerun', json_extract(document, '$.rerun.mode') IS 'frozen',
+        'confirmation', json_object('noteRefs', json_extract(document, '$.confirmation.noteRefs')),
+        'research', (SELECT json_group_array(json_object('id', t.value ->> '$.id',
+          'noteRefs', t.value -> '$.noteRefs', 'inherited', t.value ->> '$.inherited',
+          'calls', t.value -> '$.result.calls')) FROM json_each(document, '$.research') t
+          WHERE t.value -> '$.noteRefs' IS NOT NULL),
+        'designReview', json_extract(document, '$.designReview.result.calls'),
+        'execution', json_extract(document, '$.execution.result.calls'),
+        'executionReview', json_object('dispatched', json_extract(document, '$.executionReview.dispatched'),
+          'checks', json_extract(document, '$.executionReview.result.data.checks'))
+      ) AS document FROM runs WHERE project_id = ? AND instr(document, '"noteRefs":[') > 0
+      ORDER BY rowid DESC`).all(projectId)).map(row => ({ ...row, rerun: row.rerun ? { mode: 'frozen' } : null }));
+    },
     run(projectId, id) {
       return parse(sql('SELECT document FROM runs WHERE project_id = ? AND id = ?').get(projectId, id));
     },
@@ -158,6 +183,15 @@ export async function openStore(directory) {
     replaceDecision(projectId, decision) {
       sql('UPDATE analyst_decisions SET document = ? WHERE project_id = ? AND id = ?')
         .run(JSON.stringify(decision), projectId, decision.id);
+    },
+    noteVersions(projectId, id) {
+      return parseAll(id === undefined
+        ? sql('SELECT document FROM tester_notes WHERE project_id = ? ORDER BY rowid').all(projectId)
+        : sql('SELECT document FROM tester_notes WHERE project_id = ? AND id = ? ORDER BY version').all(projectId, id));
+    },
+    appendNote(note) {
+      sql('INSERT INTO tester_notes (project_id, id, version, document) VALUES (?, ?, ?, ?)')
+        .run(note.projectId, note.id, note.version, JSON.stringify(note));
     },
     insertCaseFamily(study, cases) {
       db.exec('BEGIN IMMEDIATE');

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { sha256 } from '../../knowledge/index.mjs';
 import { digest, requireCurrentDesign } from '../../engine/contracts.mjs';
-import { caseParentId, caseSourceReferences, isCase } from './cases.mjs';
+import { caseLineage, caseSourceReferences, isCase, unknownEffect } from './cases.mjs';
 import { RequestError, requiredText } from './errors.mjs';
 import { assertSourceAccess } from './knowledge.mjs';
 import { checkProofScope, needsBrowserJournal, observationScopeLabels, proofLimitLabels, browserJournalId,
@@ -11,22 +11,6 @@ import { savedArtifacts } from './workflow.mjs';
 const now = () => new Date().toISOString();
 const sourceStates = new Set(['local', 'verified', 'retained', 'outdated']);
 const measuredVerdicts = new Set(['pass', 'fail']);
-
-function unknownEffect(run) {
-  return run?.execution?.result?.data?.terminal === 'effect_unknown' &&
-    !run.reconciliations?.some(({ status }) => status === 'record_reopened');
-}
-
-function caseLineage(store, run) {
-  const visited = new Set();
-  while (run && !visited.has(run.id)) {
-    visited.add(run.id);
-    const parentId = caseParentId(run);
-    if (!parentId) break;
-    run = store.run(run.projectId, parentId);
-  }
-  return [...visited].at(-1);
-}
 
 function itemState(project, item, run) {
   if (item.skippedAt) return 'skipped';
@@ -190,7 +174,7 @@ export function createReruns({ store, workflow }) {
       if (!executing) return;
       const rootId = caseLineage(store, run);
       for (const other of store.runs(project.id)) {
-        if (other.id === run.id || !other.execution || (!run.rerun && !other.rerun) || caseLineage(store, other) !== rootId) continue;
+        if (other.id === run.id || !other.execution || caseLineage(store, other) !== rootId) continue;
         if (writing && unknownEffect(other)) {
           throw new RequestError(409, 'A related case has an unconfirmed write. Reopen that run and check it in read-only mode first.');
         }

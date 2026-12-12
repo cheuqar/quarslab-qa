@@ -16,7 +16,7 @@ node personal/start-source.mjs
 
 The first launch needs internet access to download pinned browser tools and Chromium. It starts a local practice site, a browser worker and QA Hub. If the browser stays closed, open the Hub address printed in the terminal. To stop, press Ctrl+C or run `node personal/start-source.mjs stop`. Use the same command, profile and ports to reopen your projects. See [setup, sign-in and backup](docs/source-quickstart.md).
 
-**Without a model**, create a project, inspect source documents or reopen saved evidence. **For research, design, review and execution**, [connect a model](personal/README.md#model-settings) and check the destination and data before you approve a request. A local Hub can send excerpts, test data and browser observations to an external model. Provider charges may apply.
+**Without a model**, create a project, inspect source documents or reopen saved evidence. **For research, design, review and execution**, [connect a model](personal/README.md#model-settings) and check the destination and data before you approve a request. A local Hub can send excerpts, selected tester notes, test data and browser observations to an external model. Provider charges may apply.
 
 ## Choose where to start
 
@@ -26,6 +26,7 @@ The first launch needs internet access to download pinned browser tools and Chro
 | Write tests before a site exists | [Import requirements and ask a question](docs/testing-your-own-app.md#design-a-test-without-a-site) | Check citations, exceptions and the separate design review. Download the design as printable HTML or JSON. |
 | Review a policy change | [Select documents from GitHub.com or GitLab.com](docs/knowledge/git-requirements.md) | Check the pinned commit and paths. Refresh manually to see changes and cases to revisit. |
 | Test an existing record | [Connect an approved test site](docs/testing-your-own-app.md#connect-a-site-and-start-read-only) | Look for the right record and field in the browser evidence, including when several rows have an **Open** button. |
+| Help with an unfamiliar field | [Show QA Hub the label on the page](docs/project-memory.md) | Keep the original result. Review a linked read-only case and see whether the browser used your label on the right record. |
 | Practice on a new site | [Try the nursery or ceramics studio](examples/first-encounter/README.md) | Design a check from one rule file, then start a disposable site. Inspect a record or request an allocation once. |
 
 ## Try the meal expense exercise
@@ -59,6 +60,14 @@ Choose one goal. Use only its matching rule file and the goal to design the test
 
 For a different workflow, try the [workshop lending site](examples/loans/README.md) or [read a fictional decision letter](docs/harbor-fern-claims-lab.md). The [earlier decision-letter retest](docs/harbor-fern-qa-hub-011-retest.md) documents the behavior of version 0.1.1.
 
+## When the page uses a different name
+
+The policy says **Registered payee**. The letter says **Payment recipient**. If you know the two mean the same thing on this letter, open **Help QA Hub** and pair the field names. Leave out the answer you expect.
+
+Choose **Use once** or **Remember for this project**. Saving a note keeps it local. Select it for a linked review, then authorize a fresh read. Under **What shaped this result?**, check which field the browser actually read. A note sent to a model may go unused.
+
+You can [reuse, correct or withdraw a note](docs/project-memory.md#use-a-note-again). Earlier results keep their evidence. A new case needs its own selection and permission.
+
 ## What the preview covers
 
 - **Sources.** Use UTF-8 text, Markdown, CSV, DOCX and XLSX. Text PDFs need [additional tools](docs/knowledge/native-source-reading.md). You can also connect an [existing WeKnora service](personal/README.md#optional-weknora-connection). Public imports from both hosted Git services have been exercised. Private grants have been tested with simulated services.
@@ -66,7 +75,7 @@ For a different workflow, try the [workshop lending site](examples/loans/README.
 - **Models.** OpenCode Go has been exercised with a [signed-in CLI](docs/source-quickstart.md#use-an-existing-opencode-go-cli-session). Live dispatch with a Personal API key entered in the Hub still needs verification. Ollama and vLLM connections are experimental.
 - **Platforms.** Earlier launcher checks covered Apple silicon and a standard account on Windows Server 2025 x64. Windows 11 desktop and Intel Mac setup still need native verification. This preview provides source. [Private archive builds](personal/README.md#build-a-private-preview) and [Linux Compose](deploy/README.md) have separate setup instructions.
 
-In our [live-model pilot on two fictional sites](docs/first-encounter-pilot.md), the latest tested build produced a correct, verifiable verdict on **1/6 tasks**. It caught the planted defect. Two independent AI reviewers flagged unsupported statements in the same **2/6 tasks**. The six tasks were reused during development, so these results cannot predict performance on your site.
+In our [first-encounter pilot on two fictional sites](docs/first-encounter-pilot.md), the last build tested without assistance produced a correct, verifiable verdict on **1/6 tasks**. It caught the planted defect. Two independent AI reviewers flagged unsupported statements in the same **2/6 tasks**. The pilot predates project memory. Its six development tasks cannot predict performance on your site.
 
 ## Documentation
 

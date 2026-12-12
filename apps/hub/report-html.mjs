@@ -38,6 +38,12 @@ export const reportLabels = {
     observation_unavailable: 'The required observations were unavailable.',
   },
   capture: { reconstructed: 'Reconstructed signed-in view · Visible text excerpt', text_excerpt: 'Text visible in the browser' },
+  guidance: {
+    selected: 'The tester selected guidance. No browser model call with the note was recorded.',
+    provided: 'The browser model received guidance. No use of a note to identify a field was verified.',
+    measured: 'The independent review used a tester-confirmed label to identify a field. The expected result came from the reviewed test case.',
+    unverified: 'The result records a tester-confirmed label, but the available material cannot verify its use.',
+  },
   observationScope: observationScopeLabels,
   proofLimit: proofLimitLabels,
 };
@@ -175,6 +181,7 @@ export function reportHtml(manifest, attachments) {
   const overview = `<section><h2>Results at a glance</h2><ul>${manifest.cases.map((record, i) =>
     `<li><a href="#case-${i + 1}">${value(record.title || record.case)}</a>
     ${value(record.snapshot ? ` · Knowledge v${record.snapshot}` : '')} <strong>${value(state(record.executionStatus))}</strong>
+    ${record.testerGuidance ? value(' · Tester guidance selected') : ''}
     ${record.sourceRestriction ? value(' · Some content withheld due to sharing permissions') : ''}</li>`).join('')}</ul></section>`;
   const comparison = manifest.comparison && (() => {
     const { before, after, reasons, comparable } = manifest.comparison;
@@ -207,6 +214,8 @@ export function reportHtml(manifest, attachments) {
       ['Observations during the run', oldCase.checks.map(check => check.observation).filter(Boolean).join('\n'),
         newCase.checks.map(check => check.observation).filter(Boolean).join('\n')],
       ['Execution and result', state(oldCase.executionStatus), state(newCase.executionStatus)],
+      ...(oldCase.testerGuidance || newCase.testerGuidance ? [['Tester guidance',
+        ...[oldCase, newCase].map(record => reportLabels.guidance[record.testerGuidance] || 'No guidance recorded')]] : []),
     ];
     return `<section><h2>Before and after</h2>
       ${paragraph(comparable ? 'The recorded conditions match. Compare the rules and observations from each run below.' : 'Conditions changed or some verification material is missing. This comparison alone cannot confirm a fix.')}
@@ -233,6 +242,7 @@ export function reportHtml(manifest, attachments) {
     return `<article id="case-${number}"><h2>${value(name)}</h2><p><strong>${value(state(record.executionStatus))}</strong></p>
     <dl>${field('Pinned knowledge version', record.snapshot ?? 'Unverified')}${field('Test scope', record.scope || 'Unavailable')}
     ${field('Target version (tester-reported)', record.targetBuild || 'Not recorded')}
+    ${record.testerGuidance ? field('Tester guidance', reportLabels.guidance[record.testerGuidance]) : ''}
     ${record.designReview ? field('Design review', state(record.designReview)) : ''}
     ${record.designReason ? field('Design review summary', record.designReason) : ''}
     ${record.resultVerdict ? field('Original results review', state(record.resultVerdict)) : ''}
@@ -250,9 +260,11 @@ export function reportHtml(manifest, attachments) {
     ${record.checks.length ? record.checks.map((check, index) =>
       `<article><h3>${value(check.title || `Check ${index + 1}`)}</h3><dl>
       ${field('Expected result', check.expected || 'Unavailable')}${field('Observation status for this run', state(check.observationState))}
+      ${check.testerGuidance ? field('Tester-confirmed label',
+        `Note version ${check.testerGuidance.version} identified “${check.testerGuidance.field}” as “${check.testerGuidance.label}” on the page.`) : ''}
       ${check.blocker ? field('Reason blocked', reportLabels.blocker[check.blocker]) : ''}
       ${reportLabels.observationScope[check.observationScope] ? field('What was observed', reportLabels.observationScope[check.observationScope]) : ''}
-      ${check.observation ? field('Recorded observation', check.observation) : ''}
+      ${check.observation && check.observation !== check.reviewedQuote ? field('Recorded observation', check.observation) : ''}
       ${check.verdict ? field('Original verdict for this check', state(check.verdict)) : ''}
       ${check.currentVerdict && check.currentVerdict !== check.verdict ? field('Verdict supported by available evidence', state(check.currentVerdict)) : ''}
       ${check.verdict ? field('Evidence status', integrity(check.proof)) : ''}
@@ -277,6 +289,7 @@ export function reportHtml(manifest, attachments) {
   const body = `<main><header><h1>QA report for sharing</h1><p>Cases: ${manifest.cases.length}. Verifiable text excerpts: ${attachments.length}.</p></header>
 ${overview}${comparison || ''}${cases}
 <section><h2>Sharing scope and limitations</h2>
+${manifest.cases.some(record => record.testerGuidance) ? '<p>For cases with tester guidance, this report omits private notes, their identifiers and free-form commentary that could repeat them. The verified field names and evidence excerpts remain visible.</p>' : ''}
 <p>The report leaves out original source files, screenshots, video, sign-in and model settings, site URLs and full logs. Recognizable credentials and paths were redacted. Review the remaining content before sharing. Attached excerpts come from saved observations whose checksums were verified.</p>
 <p>Checksums verify the data inside this file. The sender, site state and business conclusions require separate verification. If the entire file and its checksums were replaced, only comparison with a trusted copy can reveal the change.</p>
 <p>The browser records what was visible on the site. Verify actual writes and changes separately against the site records. QA Hub cannot recall copies after sharing.</p>

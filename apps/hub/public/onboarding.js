@@ -115,6 +115,7 @@ async function renderEvidenceFile(project, run, id, token) {
   const allowedMedia = new Set(['image/png', 'image/jpeg', 'video/webm', 'video/mp4']);
   const response = await secureFile(path);
   let preview;
+  let heading = id;
   if (allowedMedia.has(artifact.mime) && response.headers.get('content-type') === artifact.mime) {
     const bytes = await response.blob();
     if (token !== navigation) return;
@@ -127,12 +128,21 @@ async function renderEvidenceFile(project, run, id, token) {
     if (text) {
       const original = await response.text();
       preview = el('pre', { class: 'message' }, original);
+      if (artifact.mime === 'application/json' && execution?.observations?.some(item => item.id === id)) {
+        try {
+          const fields = observationDetails(JSON.parse(original), true);
+          preview = el('div', { class: 'memory' }, fields, details('Original observation data', preview));
+          heading = 'Saved page observation';
+        } catch {
+          // Leave the original readable when an older format cannot be reconstructed.
+        }
+      }
     } else {
       await response.body?.cancel();
     }
   }
   if (token !== navigation) return;
-  view(p(link(returnUrl, 'Back to test results')), title(id), preview ? el('div', { class: 'evidence-preview' }, preview) : null,
+  view(p(link(returnUrl, 'Back to test results')), title(heading), preview ? el('div', { class: 'evidence-preview' }, preview) : null,
     p(saveFile(path, id, 'Download original evidence')));
 }
 

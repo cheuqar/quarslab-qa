@@ -1,0 +1,37 @@
+/* Use the same document layout as the case library, including in narrow views. */
+.memory { overflow-wrap: anywhere; }
+.memory :is(form, fieldset, label, .check) { min-width: 0; }
+.memory :is(form, fieldset) { width: 100%; }
+.memory form { grid-template-columns: minmax(0, 1fr); }
+.memory .check { padding-block: .27rem; }
+.memory .meta { margin-bottom: .35rem; }
+.memory summary { padding-block: .35rem; }
+.memory .note-pair { display: grid; width: 100%; gap: .6rem 1rem; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.memory .note-preview { padding: .95rem 1rem; margin-block: .5rem; background: var(--paper); border-radius: 5px; border: 1px solid var(--line); }
+.memory .note-preview h3 { margin-top: 0; }
+.memory .note-preview p:last-child { margin-bottom: 0; }
+.memory .note-actions { display: flex; flex-wrap: wrap; align-items: baseline; gap: .55rem 1rem; }
+.memory .note-event { padding-block: .8rem; }
+.memory .note-event + .note-event { border-block-start: 1px solid var(--line); }
+.memory .note-event h3 { margin-top: .1rem; }
+.memory .note-state { color: var(--accent-ink); font-weight: 660; }
+.memory .note-state.limited { color: var(--warning); }
+.memory .note-choice + .note-choice { border-top: 1px solid var(--line); }
+.memory .note-choice .meta { display: block; }
+.memory.note-help { margin-block: 1rem; border-block: 1px solid var(--line); }
+.memory.note-help > summary { padding-block: .75rem; font-size: 1.05rem; color: var(--accent-ink); }
+.memory.note-help[open] { padding-bottom: .5rem; }
+.memory .note-filter { max-width: 36rem; }
+.memory .note-history { padding-inline-start: 1.3rem; }
+.memory .note-history li { padding-block: .4rem; }
+.memory .note-history li + li { border-block-start: 1px solid var(--line); }
+.memory .note-impact { font-size: .94rem; }
+@media (max-width: 720px) {
+  .memory .note-pair { grid-template-columns: minmax(0, 1fr); }
+  .memory summary { padding-block: .55rem; }
+  .memory .check { padding-block: .45rem; }
+}
+.memory .note-fields { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: .35rem 1rem; margin-block: .65rem 0; }
+.memory .note-fields dt { font-weight: 630; }
+.memory .note-fields dd { margin: 0; }
+.memory[data-note-picker] { width: 100%; min-width: 0; }

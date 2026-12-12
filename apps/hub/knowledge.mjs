@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { isCurrentSourceReader, readOriginal, sha256 } from '../../knowledge/index.mjs';
+import { isCurrentSourceReader, isTesterNote, readOriginal, sha256, testerNoteWarning } from '../../knowledge/index.mjs';
 import { caseSourceReferences } from './cases.mjs';
 import { createGitImports } from './git-import.mjs';
 import { RequestError } from './workflow.mjs';
@@ -13,6 +13,7 @@ function checkedUpload({ name, base64 } = {}) {
     throw new RequestError(400, 'Choose a supported source file with a standard filename.');
   }
   const bytes = Buffer.from(base64, 'base64');
+  if (isTesterNote(bytes)) throw new RequestError(400, testerNoteWarning);
   if (!bytes.length || bytes.toString('base64') !== base64) {
     throw new RequestError(400, 'The source file is empty or the upload is incomplete.');
   }
@@ -154,7 +155,10 @@ export function createProjectKnowledge(store, client, gitOptions) {
       if (project.knowledgeRevocations?.includes(bindingKey({ origin: provider.origin, kbId: settings.kbId }))) {
         throw new RequestError(403, 'This project has revoked access to saved documents from that WeKnora library.');
       }
-      await provider.bind(project, settings, (digest, bytes) => store.saveOriginal(project.id, digest, bytes));
+      await provider.bind(project, settings, (digest, bytes) => {
+        if (isTesterNote(bytes)) throw new RequestError(400, testerNoteWarning);
+        return store.saveOriginal(project.id, digest, bytes);
+      });
       return true;
     },
     revoke(project, snapshotId) {

@@ -439,7 +439,7 @@ function renderProject(project, status) {
         const run = await api(`${base}/runs`, {});
         location.hash = `/projects/${project.id}/runs/${run.id}`;
       }) : p('Import a business document to start research.', 'meta'),
-      typeof caseLibraryLink === 'function' ? caseLibraryLink(project) : null,
+      p([caseLibraryLink(project), ' · ', projectMemory.home(project)], 'meta'),
       project.runs.length ? p(reportLink(project), 'meta') : null,
       project.runs.length ? list(project.runs.map((run) => [
         link(`#/projects/${project.id}/runs/${run.id}`, run.question || 'Research not started'),
@@ -756,7 +756,7 @@ function renderAuthorization(base, status, run, project) {
   const loginControls = el('fieldset', {}, el('legend', {}, 'Sign in to the test site'), loginNote, protectedInputs());
   function showWriteScope() {
     const page = pages.find(page => page.url === input.value);
-    const paths = page.writePaths;
+    const paths = run.guidanceReadOnly ? [] : page.writePaths;
     loginControls.hidden = !page.loginAccount && !page.presetAccount;
     loginNote.textContent = page.presetAccount
       ? `The browser will sign in as ${page.presetAccount.name} (${page.presetAccount.role}) and verify this account before collecting evidence.`
@@ -782,15 +782,16 @@ function renderAuthorization(base, status, run, project) {
       loginControls,
       field('Target version or build number (optional)', 'targetBuild', { maxlength: '120', placeholder: 'For example, beta-12' }),
       field('Authorized actions and data', 'purpose', { required: '', maxlength: '3000',
-        placeholder: documentObservation ? 'For example, read only the selected document' : 'For example, work only on a new draft created during this run' }, 'textarea'),
+        placeholder: documentObservation || run.guidanceReadOnly ? 'For example, read only the selected record' : 'For example, work only on a new draft created during this run' }, 'textarea'),
       documentObservation ? p(`Choose the page headed “${documentObservation.heading}”. This case only reads that page.`, 'meta')
         : [el('fieldset', {}, el('legend', {}, 'Allowed browser actions'),
-          Object.entries(modelActions).map(([action, label]) => checkbox(label, 'actions', { value: action }))), writeScope, enableWrites],
+          Object.entries(modelActions).map(([action, label]) => checkbox(label, 'actions', { value: action }))), writeScope, run.guidanceReadOnly ? null : enableWrites],
       run.design.result.data.testCase.sameRecordLookup
         ? checkbox('After saving once, use the reference issued during this run to reopen only the same record.', 'allowSameRecordLookup', { required: true }) : null,
       run.rerun?.mode === 'current' ? checkbox('I have checked the quotes, test data and expected results above.', 'confirmExpectation', { required: true }) : null,
+      projectMemory.forExecution(run),
       checkbox('I authorize running this case in the test environment within the scope above.', 'confirm', { required: true }),
-      modelAgreement(status, 'I authorize sending the case, required test data, site observations and evidence records to this model for execution and review.'),
+      modelAgreement(status, 'I authorize sending the case, selected notes, required test data, site observations and evidence records to this model for execution and review.'),
     ], async (fields) => {
       await api(`${base}/execute`, {
         url: fields.get('url'), purpose: fields.get('purpose'), allowedActions: fields.getAll('actions'),
@@ -806,6 +807,23 @@ function renderAuthorization(base, status, run, project) {
   );
 }
 
+function observationDetails(observation, fullPage = false) {
+  if (!Array.isArray(observation.recordFields) || !Array.isArray(observation.controls) || typeof observation.text !== 'string') {
+    throw new Error('This original has no observation content that can be displayed.');
+  }
+  return content([
+    el(fullPage ? 'h2' : 'h4', {}, observation.title || 'Page observation'),
+    p('Reconstructed from verified browser text and fields.', 'meta'),
+    observation.account ? p(`Verified account: ${observation.account.name} (${observation.account.role}).`, 'meta') : null,
+    p(observation.url, 'meta'),
+    observation.recordFields.length ? el('dl', { class: 'note-fields' }, observation.recordFields.map(({ label, value, section }) =>
+      [el('dt', {}, section ? section + ' · ' : '', label), el('dd', { class: 'message' }, value)])) : null,
+    fullPage && observation.recordFields.length ? details('Full page text', p(observation.text, 'message')) : p(observation.text, 'message'),
+    observation.controls.length ? details('Form controls visible at the time', list(observation.controls.map(control =>
+      `${control.name}${control.value !== undefined ? ` · ${control.value}` : ''}${control.checked !== undefined ? ` · ${control.checked ? 'selected' : 'not selected'}` : ''}`))) : null,
+  ]);
+}
+
 function renderObservationView(href) {
   const display = el('div');
   const button = el('button', { type: 'button', class: 'quiet' }, 'Show verified observation');
@@ -813,20 +831,7 @@ function renderObservationView(href) {
     button.disabled = true;
     try {
       const observation = await api(href);
-      if (!Array.isArray(observation.recordFields) || !Array.isArray(observation.controls) || typeof observation.text !== 'string') {
-        throw new Error('This original has no observation content that can be displayed.');
-      }
-      display.replaceChildren(...content([
-        el('h4', {}, observation.title || 'Page observation'),
-        p('Reconstructed from verified browser text and fields.', 'meta'),
-        observation.account ? p(`Verified account: ${observation.account.name} (${observation.account.role}).`, 'meta') : null,
-        p(observation.url, 'meta'),
-        p(observation.text, 'message'),
-        observation.recordFields.length ? el('dl', {}, observation.recordFields.map(({ label, value }) =>
-          [el('dt', {}, label), el('dd', {}, value)])) : null,
-        observation.controls.length ? details('Form controls visible at the time', list(observation.controls.map(control =>
-          `${control.name}${control.value !== undefined ? ` · ${control.value}` : ''}${control.checked !== undefined ? ` · ${control.checked ? 'selected' : 'not selected'}` : ''}`))) : null,
-      ]));
+      display.replaceChildren(...observationDetails(observation));
     } catch (error) {
       button.disabled = false;
       feedback(error.message, true);
@@ -968,50 +973,57 @@ function renderUsage(run) {
 
 function researchControls(project, status, run, pinned, base, recent, latestAnswer) {
   const previousTurnId = recent?.id ?? null;
-  const agreements = modelAgreement(status, 'I authorize sending the question, relevant conversation, selected decisions and source excerpts to this model.');
+  const agreements = modelAgreement(status, 'I authorize sending the question, relevant conversation, selected notes, decisions and source excerpts to this model.');
   const questionForm = form(recent ? 'Send follow-up' : 'Research question', [
     field('Business question', 'question', { required: '', maxlength: '5000', placeholder: 'According to the imported documents, when is manager approval required?' }, 'textarea'),
     insertSampleQuestion(project, recent),
     pinned?.connection && pinned.connection.mode !== 'original' ?
       p(`The question will be sent to WeKnora at ${pinned.connection.origin} to search for sources.`, 'meta') : null,
     selectionOfDecisions(run, 'Business decisions to use in this follow-up'),
+    projectMemory.picker(run, 'research'),
     agreements,
   ], async (fields) => {
-    await api(`${base}/research`, { question: fields.get('question'), previousTurnId, decisionIds: fields.getAll('decisions'),
+    await api(`${base}/research`, { question: fields.get('question'), previousTurnId, decisionIds: fields.getAll('decisions'), noteRefs: projectMemory.refs(fields),
       ...modelApproval(status, fields.has('allowModel')) });
     await navigate();
   });
   const context = latestAnswer?.result.data;
   const decisions = (latestAnswer?.decisionIds ?? []).map(id => run.decisionOptions?.find(choice => choice.id === id));
   const currentDecisions = decisions.every(decision => decision && !decision.retraction);
-  const moreForm = recent === latestAnswer && recent?.coverage?.nextOffset && currentDecisions ?
+  const activeNotes = projectMemory.canReuse(run, latestAnswer);
+  const moreForm = recent === latestAnswer && recent?.coverage?.nextOffset && currentDecisions && activeNotes ?
     form('Research more matches', [
-      modelAgreement(status, 'I authorize sending the next page of matches, previous citations, selected decisions and relevant conversation to this model.'),
+      projectMemory.reused(run, recent),
+      modelAgreement(status, 'I authorize sending the next page of matches, previous citations, selected notes, decisions and relevant conversation to this model.'),
     ], async fields => {
       await api(`${base}/research`, { previousTurnId, moreFrom: recent.id, ...modelApproval(status, fields.has('allowModel')) });
       await navigate();
     }, true) : null;
-  const answerForm = context?.questions?.length && latestAnswer.sources.length && currentDecisions
+  const answerForm = context?.questions?.length && latestAnswer.sources.length && currentDecisions && activeNotes
     ? form('Research with this answer', [
       list(context.questions),
       decisions.length ? p(`The same confirmed business decisions will apply: ${decisions.map(decision => decision.question).join(', ')}.`, 'meta') : null,
       p('QA Hub will reuse verified citations from this conversation. For a new topic or to search again, send a follow-up question.', 'meta'),
-      field('Answer requested details', 'question', { required: '', maxlength: '5000' }, 'textarea'),
-      modelAgreement(status, 'I authorize sending my answers, the cited research and the same business decisions to this model.'),
+      field('Answer requested details', 'question', { id: 'answer-request', required: '', maxlength: '5000' }, 'textarea'),
+      projectMemory.reused(run, latestAnswer),
+      modelAgreement(status, 'I authorize sending my answers, the cited research, selected notes and business decisions to this model.'),
     ], async (fields) => {
       await api(`${base}/research`, { question: fields.get('question'), previousTurnId, answerToTurnId: latestAnswer.id,
-        decisionIds: latestAnswer.decisionIds, ...modelApproval(status, fields.has('allowModel')) });
+        decisionIds: latestAnswer.decisionIds, noteRefs: projectMemory.repeat(latestAnswer), ...modelApproval(status, fields.has('allowModel')) });
       await navigate();
     }) : null;
-  const retryForm = recent?.result && recent.result.status !== 'ok'
+  const retryForm = recent?.result && recent.result.status !== 'ok' && projectMemory.canReuse(run, recent)
     ? form('Retry research', [
       p('Retry the saved question or answer after correcting the issue. The earlier attempt and any usage shown in its receipt stay in the conversation.', 'meta'),
-      modelAgreement(status, 'I authorize sending the saved request and its supporting research to this model.'),
+      projectMemory.reused(run, recent),
+      modelAgreement(status, 'I authorize sending the saved request, its selected notes and supporting research to this model.'),
     ], async (fields) => {
       await api(`${base}/research`, { previousTurnId, retryTurnId: recent.id, ...modelApproval(status, fields.has('allowModel')) });
       await navigate();
     }, true) : null;
-  return [retryForm, moreForm, answerForm,
+  return [!activeNotes || !projectMemory.canReuse(run, recent) ?
+    p('Earlier notes are no longer available. Ask a new question using current information.', 'status problem') : null,
+    retryForm, moreForm, answerForm,
     retryForm || answerForm ? details('Ask a new follow-up question', questionForm) : questionForm];
 }
 
@@ -1025,7 +1037,7 @@ function repairDesign(project, status, run, base) {
     return section('Answer requested details', form('Save answer and generate cases', [
       list(questions),
       p('This creates a new case version with the same confirmed scope, original sources and business decisions.', 'meta'),
-      field('Your answer', 'change', { required: '', maxlength: '3000' }, 'textarea'),
+      field('Your answer', 'change', { id: 'answer-request', required: '', maxlength: '3000' }, 'textarea'),
       modelAgreement(status, 'I confirm the saved scope and authorize sending my answer and these sources for design and review.', 'confirm'),
     ], async (fields) => {
       const successor = await api(`${base}/revisions`, { kind: 'clarification', attempt: operation.id ?? operation.startedAt, change: fields.get('change'),
@@ -1039,7 +1051,7 @@ function repairDesign(project, status, run, base) {
   const label = { design: 'Retry case design', designReview: 'Retry independent review', boundaryDesign: 'Retry threshold cases' };
   return form(label[operation.stage], [
     p('The confirmed scope and sources will be checked again. This step does not open the test site.', 'meta'),
-    modelAgreement(status, 'I authorize sending the saved scope, sources and required case context to this model.'),
+    modelAgreement(status, 'I authorize sending the saved scope, sources, selected notes and required case context to this model.'),
   ], async (fields) => {
     await api(`${base}/retry-authoring`, { stage: operation.stage, attempt: operation.id ?? operation.startedAt,
       ...modelApproval(status, fields.has('allowModel')) });
@@ -1067,7 +1079,7 @@ function renderRun(project, status, run) {
     p(link(`#/projects/${project.id}`, project.name), 'meta'),
     title(run.design?.result?.data?.testCase?.title ?? (run.caseGroup ? `${boundaryLabels[run.caseGroup.position]} · ${run.caseGroup.value}` :
       run.revision ? 'Revised test run' : recent ? 'Research and test run' : 'New research')),
-    p([caseLibraryLink(project), run.caseGroup ? [' · ', link(runHref(project, run.caseGroup.studyRunId), 'Back to research and the three-case comparison')] : null], 'meta'),
+    p([caseLibraryLink(project), ' · ', projectMemory.home(project, run), run.caseGroup ? [' · ', link(runHref(project, run.caseGroup.studyRunId), 'Back to research and the three-case comparison')] : null], 'meta'),
     run.rerun ? p([link(rerunHref(project, run.rerun.groupId), 'Back to selected case reruns'), ' · ',
       link(runHref(project, run.rerun.parentRunId), 'Original case'), ' · ', link(comparisonHref(project, run.id), 'Compare results')], 'meta') : null,
     run.design?.result?.data?.testCase || run.caseGroup ? p(reportLink(project, run.id), 'meta') : null,
@@ -1086,6 +1098,8 @@ function renderRun(project, status, run) {
         await api(`${base}/stop`, {});
         feedback('Stop requested. Wait for the current action result.');
       }, true)) : null,
+    projectMemory.impact(project, run),
+    projectMemory.help(project, status, run),
     !run.revision && !run.caseGroup ? section('Research conversation', run.research.map((turn) => renderTurn(project, run, turn)),
       mayUseModel && !run.active && !run.confirmation ? researchControls(project, status, run, pinned, base, recent, latestAnswer) : null) : null,
     complete || run.decisionOptions?.length ? decisionNotes(project, run, complete) : null,
@@ -1100,6 +1114,7 @@ function renderRun(project, status, run) {
           el('option', { value: 'single' }, 'One case'),
           el('option', { value: 'boundary' }, 'Three threshold cases (below, at and above)'))) : null,
         selectionOfDecisions(run, 'Business decisions to use in the design'),
+        !run.rerun ? projectMemory.picker(run, 'design') : null,
         el('fieldset', {}, el('legend', {}, 'Select sources that support this scope'),
           complete.sources.map((source) => el('div', { class: 'check-detail' },
             checkbox(`${source.title} · v${source.version} · lines ${source.locator.startLine}–${source.locator.endLine}${columnCaption(source.locator)}`,
@@ -1110,19 +1125,20 @@ function renderRun(project, status, run) {
                 evidenceTab()), 'meta'),
               checkbox('I checked the visible text and applicable conditions on the original PDF page', 'checkedPdfSources', { value: source.id }),
             ] : null))),
-        modelAgreement(status, 'I confirm the business scope and authorize sending the relevant conversation, selected sources and design to this model for case generation and review.', 'confirm'),
+        modelAgreement(status, 'I confirm the business scope and authorize sending the relevant conversation, sources and design to this model. Any selected notes will go to the independent reviewer.', 'confirm'),
       ], async (fields) => {
         await api(`${base}/design`, {
           turnId: complete.id, previousTurnId: recent.id, sourceIds: fields.getAll('sources'), scope: fields.get('scope'), confirm: fields.has('confirm'),
           checkedPdfSourceIds: fields.getAll('checkedPdfSources'),
           designMode: fields.get('designMode') ?? 'requirements',
-          decisionIds: fields.getAll('decisions'), coverage: fields.get('coverage') ?? 'single',
+          decisionIds: fields.getAll('decisions'), coverage: fields.get('coverage') ?? 'single', noteRefs: projectMemory.refs(fields),
           ...modelApproval(status, fields.has('confirm')),
         });
         await navigate();
       })) : null,
     run.boundaryDesign ? boundaryStudy(project, run) : run.confirmation ? renderDesign(project, run, status) : null,
-    mayUseModel && !run.active && run.confirmation ? repairDesign(project, status, run, base) : null,
+    run.guidanceBlockedReason && !run.execution ? p(run.guidanceBlockedReason, 'status problem') : null,
+    mayUseModel && !run.active && run.confirmation && !run.guidanceBlockedReason ? repairDesign(project, status, run, base) : null,
     mayUseModel && !run.active && run.design?.result && !run.rerun ?
       section('Revise case',
         reviseOneStep(project, status, run, base),
@@ -1141,12 +1157,13 @@ function renderRun(project, status, run) {
         }))) : null,
     run.confirmation?.decisions?.some((decision) => run.decisionOptions?.find(({ id }) => id === decision.id)?.retraction) ?
       p('This design used a withdrawn business decision. Research the applicable rules again before starting new work.', 'status problem') : null,
-    !run.active && !run.execution && run.designReview?.result?.data?.verdict === 'proceed'
+    !run.active && !run.execution && !run.guidanceBlockedReason && run.designReview?.result?.data?.verdict === 'proceed'
       && !run.confirmation?.decisions?.some((decision) => run.decisionOptions?.find(({ id }) => id === decision.id)?.retraction) ?
       renderAuthorization(base, status, run, project) : null,
     run.execution ? renderConsole(base, run, project) : null,
     renderUsage(run),
   );
+  projectMemory.designMode(main);
 }
 
 async function navigate({ polling = false } = {}) {
@@ -1193,6 +1210,8 @@ async function navigate({ polling = false } = {}) {
       if (!polling || snapshot !== lastSnapshot) renderRun(project, status, run);
       lastSnapshot = snapshot;
       if (run.active || run.caseFamily?.some(({ active }) => active)) poll = setTimeout(() => navigate({ polling: true }), 2000);
+    } else if (page === 'memory') {
+      projectMemory.render(project, recordId, new URLSearchParams(query).get('from'));
     } else if (page === 'report') {
       const options = await api(`${base}/reports/options`);
       if (token !== navigation) return;

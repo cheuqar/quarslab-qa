@@ -8,6 +8,9 @@ export function sha256(bytes) {
 
 const decodeText = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const isPlainText = (name) => /\.(?:txt|md|markdown)$/iu.test(name);
+export const testerNoteMarker = '<!-- quarslab-qa/tester-note/1 -->';
+export const testerNoteWarning = 'This is an exported tester note. Open Project memory to review guidance. Import a business source here.';
+export const isTesterNote = bytes => bytes.subarray(0, 1024).toString('utf8').includes(testerNoteMarker);
 export const officeReaders = {
   '.docx': { tool: 'ooxml-word', version: '3' },
   '.xlsx': { tool: 'ooxml-workbook', version: '2' },
@@ -42,6 +45,7 @@ export function prepareDocuments(uploads) {
       throw new Error(`${title} has no readable content.`);
     }
     const bytes = Buffer.from(base64, 'base64');
+    if (isTesterNote(bytes)) throw new Error(testerNoteWarning);
     if (bytes.toString('base64') !== base64) throw new Error(`${title} was not uploaded in full.`);
     if (isPlainText(title)) {
       let content;

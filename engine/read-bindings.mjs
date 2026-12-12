@@ -1,4 +1,5 @@
 import { comparableFieldName, isText, requireContract } from './contracts.mjs';
+import { noteReference } from './tester-notes.mjs';
 
 // Only presentation words and identifier spelling can change. Never compare a
 // candidate outcome value to the expected answer, even to break a tie.
@@ -74,25 +75,76 @@ export function describesRole(concept, fieldRole) {
     && (' ' + caption(concept) + ' ').includes(' ' + caption(fieldRole) + ' ');
 }
 
-export function captionBinding(concept, fields, fieldRole) {
-  if (!isText(concept)) return;
+function captionCandidates(concept, fields, fieldRole) {
+  if (!isText(concept)) return [];
   const wanted = caption(concept);
-  if (!wanted) return;
+  if (!wanted) return [];
   // A shorter role may be supplied by the independently reviewed design.
   // A runtime label may never introduce or silently remove a business qualifier.
   const short = describesRole(concept, fieldRole) ? caption(fieldRole) : undefined;
-  const candidates = fields.filter(field => isText(field.label));
-  const matches = candidates.filter(field => {
+  return fields.filter(field => {
+    if (!isText(field.label)) return false;
     const name = caption(field.label);
     return name === wanted || name === short || (field.section && caption(field.section + ' ' + field.label) === wanted);
   });
+}
+
+export function captionBinding(concept, fields, fieldRole) {
+  const matches = captionCandidates(concept, fields, fieldRole);
   if (matches.length !== 1) return;
   const [match] = matches;
+  const wanted = caption(concept);
+  const short = describesRole(concept, fieldRole) ? caption(fieldRole) : undefined;
   const shortened = caption(match.label) === short && short !== wanted;
-  if (shortened && candidates.some(field => field !== match &&
+  if (shortened && fields.some(field => field !== match && isText(field.label) &&
       (' ' + caption(field.label) + ' ').includes(' ' + short + ' '))) return;
   return { label: match.label, ...(match.section ? { section: match.section } : {}),
     method: match.label === concept ? 'literal' : shortened ? 'reviewed_role' : 'unique_caption' };
+}
+
+// A note can supply a missing name, never a choice between competing fields.
+// Resolve labels first. No expected result, observed value or model verdict
+// participates in this choice, even when a different field contains a match.
+function measuredCaption(concept, fields, fieldRole, notes, exact = false) {
+  const equivalent = (a, b) => isText(a) && comparableFieldName(a) === comparableFieldName(b);
+  const original = exact ? fields.filter(field => equivalent(field.label, concept)) : undefined;
+  const native = exact ? original.length === 1 && original[0].label === concept && { label: concept, method: 'literal' }
+    : captionBinding(concept, fields, fieldRole);
+  const proposed = notes.filter(note => equivalent(note.concept, concept));
+  if (!proposed.length) return native;
+  if (proposed.length !== 1) return;
+  const [note] = proposed;
+  const aliases = fields.filter(field => equivalent(field.label, note.label) ||
+    isText(field.label) && caption(field.label) === caption(note.label));
+  if (!aliases.length) return native;
+  if (aliases.length !== 1 || aliases[0].label !== note.label) return;
+  const [field] = aliases;
+  const direct = original ?? captionCandidates(concept, fields, fieldRole);
+  if (direct.length) return direct.length === 1 && direct[0] === field ? native : undefined;
+  return { label: field.label, ...(field.section ? { section: field.section } : {}),
+    method: 'tester_note', testerNote: noteReference(note) };
+}
+
+function inSection(field, evidence, heading, subjects, concept) {
+  return !field.section || [heading, ...(evidence.topHeadings ?? [])].includes(field.section)
+    || subjects.some(item => fieldKeys(evidence.recordFields, item.name).some(key => key.section === field.section))
+    || caption(field.section + ' ' + field.label) === caption(concept);
+}
+
+// The caller first checks the original journal, single page, heading, sign-in
+// and every exact subject field. Allow aliases only on the measured outcomes.
+export function documentBindings(plan, evidence, notes) {
+  const { heading, outcomes } = plan.documentObservation;
+  const fields = evidence.recordFields ?? [];
+  return outcomes.flatMap(({ checkId, label: concept }) => {
+    const match = measuredCaption(concept, fields, undefined, notes, true);
+    if (!match) return [];
+    const field = fields.find(item => item.label === match.label);
+    if (match.testerNote && (plan.testData.some(item => entity(item.name) === entity(match.label))
+        || !inSection(field, evidence, heading, plan.testData, concept))) return [];
+    if (typeof field.value !== 'string') return [];
+    return [{ checkId, concept, source: 'labeled_field', ...match, quote: field.label + '\n' + field.value }];
+  });
 }
 
 function verifySubject({ name, value }, steps) {
@@ -112,7 +164,7 @@ function verifySubject({ name, value }, steps) {
 
 // Routes are reconstructed from checked originals and the worker journal. An
 // untrusted review can choose a binding but cannot supply its record or value.
-export function readBindings(plan, navigation, observations) {
+export function readBindings(plan, navigation, observations, notes = []) {
   const available = new Map();
   if (!plan.readTarget) return available;
   const { heading } = plan.readTarget;
@@ -128,18 +180,28 @@ export function readBindings(plan, navigation, observations) {
     if (!readContext.length || readContext.some(item => !item)) continue;
     const fields = evidence.recordFields ?? [];
     for (const check of plan.checks) {
-      const match = captionBinding(check.concept, fields, check.fieldRole);
+      const match = measuredCaption(check.concept, fields, check.fieldRole, notes);
       if (!match || subjects.some(item => entity(item.name) === entity(match.label))) continue;
       const field = fields.find(item => item.label === match.label && item.section === match.section);
-      if (field.section && ![heading, ...(evidence.topHeadings ?? [])].includes(field.section)
-          && !subjects.some(item => fieldKeys(fields, item.name).some(key => key.section === field.section))
-          && caption(field.section + ' ' + field.label) !== caption(check.concept)) continue;
+      if (match.testerNote && plan.checks.some(other => other.id !== check.id &&
+        captionCandidates(other.concept, [field], other.fieldRole).length)) continue;
+      if (!inSection(field, evidence, heading, subjects, check.concept)) continue;
       if (typeof field.value !== 'string') continue;
       available.set('B' + (available.size + 1), { checkId: check.id, readContext,
         navigationEvidenceIds: earlier.map(item => item.evidenceId),
         observation: { id: evidence.id, source: 'labeled_field', label: field.label, quote: field.label + '\n' + field.value,
-          concept: check.concept, method: match.method, ...(match.section ? { section: match.section } : {}),
+          concept: check.concept, ...match,
           ...(check.fieldRole ? { fieldRole: check.fieldRole } : {}), ...(heading ? { heading } : {}) } });
+    }
+  }
+  // If two eligible pages disagree, withhold all alternatives for the guided
+  // check. A reviewer cannot choose the page that supports a preferred result.
+  const guided = new Set([...available.values()].filter(row => row.observation.testerNote).map(row => row.checkId));
+  for (const checkId of guided) {
+    const options = [...available].filter(([, row]) => row.checkId === checkId);
+    const first = options[0][1].observation;
+    if (options.some(([, { observation }]) => observation.quote !== first.quote || observation.section !== first.section)) {
+      for (const [handle] of options) available.delete(handle);
     }
   }
   return available;
