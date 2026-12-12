@@ -1,0 +1,68 @@
+name: Windows source check
+
+on:
+  push:
+    branches: [qa/windows-source]
+
+permissions: {}
+
+jobs:
+  windows-source:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - name: Verify the public source under a temporary standard account
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $os = Get-CimInstance Win32_OperatingSystem
+          Write-Host "$($os.Caption) $($os.Version) $($os.OSArchitecture)"
+          if ($os.Caption -notmatch 'Windows Server 2025') { throw 'Unexpected Windows image' }
+
+          # Fetch exactly the triggering public commit, without an access token or a checkout action.
+          $env:GIT_TERMINAL_PROMPT = '0'
+          git init -q
+          git -c credential.helper= fetch --no-tags -q --depth=1 "https://github.com/$env:GITHUB_REPOSITORY.git" $env:GITHUB_SHA
+          if ((git rev-parse FETCH_HEAD) -ne $env:GITHUB_SHA) { throw 'Wrong source revision' }
+          Write-Host "Source commit $env:GITHUB_SHA"
+          git archive --format=tar --output=source.tar FETCH_HEAD
+
+          $name = 'qa' + [guid]::NewGuid().ToString('N').Substring(0, 10)
+          $root = Join-Path $env:SystemDrive "$name-check"
+          New-Item -ItemType Directory -Path $root | Out-Null
+          tar.exe -xf source.tar -C $root
+          $random = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+          $secret = ConvertTo-SecureString ("Q!4a" + $random) -AsPlainText -Force
+          $user = New-LocalUser -Name $name -Password $secret
+          try {
+            $group = Get-LocalGroup -SID 'S-1-5-32-545'
+            if ((Get-LocalGroupMember -Group $group).SID.Value -notcontains $user.SID.Value) {
+              Add-LocalGroupMember -Group $group -Member $user
+            }
+            icacls.exe $root /grant:r "*$($user.SID.Value):(OI)(CI)RX" | Out-Null
+
+            # A fresh logon supplies its own profile and environment. Never pass the runner environment.
+            $start = [Diagnostics.ProcessStartInfo]::new()
+            $start.FileName = (Get-Command node.exe).Source
+            $start.Arguments = '.github\checks\windows-source.mjs'
+            $start.WorkingDirectory = $root
+            $start.UseShellExecute = $false
+            $start.UserName = $name
+            $start.Domain = $env:COMPUTERNAME
+            $start.Password = $secret
+            $start.LoadUserProfile = $true
+            $start.RedirectStandardOutput = $true
+            $start.RedirectStandardError = $true
+            $child = [Diagnostics.Process]::Start($start)
+            $stdout = $child.StandardOutput.ReadToEndAsync()
+            $stderr = $child.StandardError.ReadToEndAsync()
+            $child.WaitForExit()
+            Write-Host $stdout.Result
+            if ($child.ExitCode -ne 0) {
+              throw "Source check failed with exit code $($child.ExitCode)"
+            }
+          } finally {
+            Remove-LocalUser -SID $user.SID
+            $secret.Dispose()
+          }
