@@ -316,3 +316,92 @@ tbody th, thead tr:first-child th:first-child, tfoot th { text-align: left; }
   .comparison .rate { font-size: .87em; }
   .comparison tr > * { padding-inline: .14rem; }
 }
+
+/* Second document study. Styles are scoped to its own section. */
+.follow-up { padding-block: clamp(3rem,5.7vw,5.5rem) clamp(2.1rem,3.5vw,3.5rem); border-bottom: 1px solid var(--line); }
+.follow-up .study-intro,
+.follow-up .study-instructions { display: grid; grid-template-columns: 42fr 51fr; gap: 1.2rem 7%; }
+.follow-up .study-intro { align-items: center; font-size: clamp(1rem,1.25vw,1.14rem); }
+.follow-up .study-intro h2 { text-wrap: pretty; }
+.follow-up .study-tally { display: flex; align-items: center; gap: .7em; font-weight: 700; font-size: 1rem; color: var(--muted); margin-bottom: .7rem; }
+.follow-up .study-tally mark { background: var(--yellow); color: var(--ink); font-weight: 800; padding: .02rem .38rem; }
+.follow-up .study-instructions { margin-bottom: 1.3rem; }
+.follow-up .study-instructions p { margin: 0; }
+.follow-up .design-review { margin-top: 2.3rem; border-block: 1px solid var(--line); }
+.follow-up summary { display: flex; justify-content: space-between; align-items: center; gap: 1.15rem; color: var(--ink); font-weight: 760; font-size: 1.18rem; line-height: 1.35; padding-block: 1.18rem; cursor: pointer; list-style: none; }
+.follow-up details[open] > summary { margin-bottom: .9rem; }
+/* Reserve the outline so WebKit scrolls to keyboard focus after a fragment jump. */
+.follow-up summary { outline: 3px solid transparent; outline-offset: 5px; }
+.follow-up summary:focus-visible { outline-color: var(--blue); }
+.follow-up summary::-webkit-details-marker { display: none; }
+.follow-up summary:hover { color: var(--link); }
+.follow-up summary::after { content: ""; width: .6em; height: .6em; border-bottom: 2px solid currentColor; border-right: 2px solid currentColor; transform: translate(-.23em,-.12em) rotate(45deg); flex: none; }
+.follow-up details[open] > summary::after { transform: translate(-.23em,.12em) rotate(225deg); }
+.follow-up table { margin-block: 1.8rem; table-layout: fixed; }
+.follow-up caption { padding-bottom: 1rem; }
+.follow-up th, .follow-up td { text-align: left; padding: .9rem .85rem; overflow-wrap: anywhere; white-space: normal; }
+.follow-up thead th { background: var(--sky); color: var(--ink); }
+.follow-up td { font-weight: 625; }
+.follow-up td .field-label { display: none; }
+.follow-up td .rate { display: block; margin-top: .12rem; }
+.follow-up tbody tr:last-child > * { border-bottom: 1px solid var(--line); }
+.follow-up .previous-research { margin-top: .6rem; }
+.follow-up .previous-research summary { color: var(--link); font-size: 1.04rem; padding-top: .2rem; }
+.follow-up .previous-research p { max-width: 73ch; }
+.follow-up .study-caution { margin-top: 1.4rem; color: var(--muted); max-width: 86ch; }
+@media (max-width: 52rem) {
+  .follow-up .study-intro, .follow-up .study-instructions { grid-template-columns: minmax(0,1fr); }
+  .follow-up .study-intro { align-items: start; }
+  .follow-up .design-review { margin-top: 1.65rem; }
+  .follow-up th, .follow-up td { padding-inline: .42rem; }
+}
+@media screen and (max-width: 56rem) {
+  .follow-up table, .follow-up tbody, .follow-up caption { display: block; }
+  .follow-up thead { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+  .follow-up tbody tr { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .follow-up tbody th { grid-column: 1/-1; background: var(--sky); padding: .52rem .72rem; }
+  .follow-up td .field-label { display: block; color: var(--ink); font-size: .88rem; font-weight: 700; margin-bottom: .22rem; }
+  .follow-up .design-table td .field-label { min-height: 2.7em; }
+  .follow-up td { padding: .66rem .72rem; font-size: .96rem; border: 0; }
+  .follow-up tbody tr:last-child td { border-bottom: none; }
+  .follow-up tbody { border-bottom: 1px solid var(--line); }
+  .follow-up .previous-research summary { padding-top: .55rem; }
+}
+@media print {
+  .follow-up { padding-block: 1.4rem; }
+  .follow-up summary::after { display: none; }
+  .follow-up table { break-inside: avoid; }
+}
+.follow-up .review-limit { margin: 2.2rem 0 0; border-left: .25rem solid var(--pencil); padding: 1.3rem 1.55rem; background: #fff8dc; }
+.follow-up .review-limit h3 { font-size: clamp(1.1rem,1.52vw,1.32rem); }
+.follow-up .review-limit p { max-width: 91ch; }
+.follow-up .study-key { color: var(--muted); }
+.follow-up .design-table thead tr:first-child th:not(:first-child) { font-size: 1rem; background: #dfe8fb; }
+.follow-up .design-table thead [scope="colgroup"],
+.follow-up .design-table thead tr:nth-child(2) th:nth-child(odd):nth-child(-n+3),
+.follow-up .design-table tbody td:nth-of-type(1),
+.follow-up .design-table tbody td:nth-of-type(3) { border-left: 1px solid var(--line); }
+.follow-up .design-table thead [rowspan] { width: 10%; }
+.follow-up .design-table th, .follow-up .design-table td { padding-inline: .65rem; }
+.follow-up .design-table .field-label { line-height: 1.35; }
+.follow-up .profile-results th, .follow-up .profile-results td { vertical-align: top; }
+.follow-up .design-table thead [rowspan] { vertical-align: middle; }
+@media screen and (max-width: 56rem) {
+  .follow-up .design-table thead [rowspan] { width: auto; }
+  .follow-up .design-table tbody td:nth-of-type(1), .follow-up .design-table tbody td:nth-of-type(3) { border-left: none; }
+  .follow-up .design-table tbody td:nth-of-type(3), .follow-up .design-table tbody td:nth-of-type(4) { border-top: 1px solid var(--line); }
+  .follow-up .review-limit { margin-top: 1.5rem; padding: 1.05rem 1.15rem; }
+}
+@media (max-width: 23.8rem) {
+  .follow-up .design-table td { padding-inline: .46rem; }
+}
+.scope .next-study { color: var(--link); font-weight: 730; }
+.follow-up .lessons { margin-block: 2.4rem 1.7rem; }
+.follow-up .lessons dl { margin-top: 1rem; }
+.follow-up .lessons dl > div { display: grid; grid-template-columns: 3rem minmax(0,1fr); gap: .85rem; align-items: baseline; padding-block: .98rem; border-top: 1px solid var(--line); }
+.follow-up .lessons dt { color: var(--link); font-weight: 775; }
+.follow-up .lessons dd { color: var(--body); font-weight: 500; max-width: 84ch; }
+@media screen and (max-width: 56rem) {
+  .follow-up .round-table td .field-label { min-height: 2.7em; }
+  .follow-up .lessons dl > div { grid-template-columns: 1.5rem minmax(0,1fr); }
+}
