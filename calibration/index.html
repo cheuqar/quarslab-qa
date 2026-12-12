@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f1f5fc">
-  <meta name="description" content="Learn to check a new test design against a completed finance UAT. Explore two synthetic finance studies on separate quarslab QA Personal development builds.">
+  <meta name="description" content="Calibrate QA Hub with a completed finance UAT. Explore three synthetic finance studies, including a design revised from independent review feedback.">
   <title>Calibrate QA Hub with a finance UAT | quarslab QA</title>
   <link rel="icon" type="image/svg+xml" href="assets/mark.svg">
   <link rel="stylesheet" href="finance.css">
@@ -50,7 +50,7 @@
             <p class="annotation">Both full designs needed revision.</p>
           </div>
         </section>
-        <p class="scope"><strong>Personal development build d218c69.</strong> Independent AI reviewers assessed documents only. No ERP transaction ran, and no human signed off. These findings describe this development build only. <a class="next-study" href="#study-two">See the second finance study.</a></p>
+        <p class="scope"><strong>Personal development build d218c69.</strong> Independent AI reviewers assessed documents only. No ERP transaction ran, and no human signed off. These findings describe this development build only. <a class="next-study" href="#study-two">See the second finance study.</a> <a class="next-study" href="#review-revision">Check an AI revision.</a></p>
       </div>
     </div>
     <section class="wrap guide section" id="guide" aria-labelledby="guide-title">
@@ -299,6 +299,104 @@
         </details>
       </details>
       <p class="study-caution">The task and build differ from the first study. Model responses can also vary. These studies cannot establish a percentage improvement or demonstrate a new product capability.</p>
+    </section>
+
+    <section class="wrap follow-up" id="review-revision" aria-labelledby="revision-title">
+      <div class="study-intro">
+        <div>
+          <p class="study-tally"><mark>In development</mark></p>
+          <h2 id="revision-title">Did the revision fix the problem?</h2>
+        </div>
+        <div>
+          <p>QA Hub can ask AI to revise a test design using independent review feedback and submit it for a fresh review. You decide whether each blocking issue is resolved.</p>
+          <p><strong>This workflow is unavailable in the current public download.</strong> It can revise existing checks and steps in a document-only design. It cannot add checks, change data or run website tests.</p>
+        </div>
+      </div>
+      <aside class="review-limit" aria-labelledby="timing-title">
+        <h3 id="timing-title">An illustrative insurance claim</h3>
+        <p>In this example, the policy starts the acknowledgement period when the insurer <strong>receives the claim</strong>. It also requires a record of when the acknowledgement was sent.</p>
+      </aside>
+      <details class="design-review" open>
+        <summary>Compare the original and proposed checks</summary>
+        <div class="study-instructions">
+          <p><strong>Before review</strong><br>Measure the time from claim <mark>approval</mark> to acknowledgement. Check that the sent time is recorded. The reviewer flags the wrong starting event as a blocker.</p>
+          <p><strong>Proposed revision</strong><br>Measure the time from claim <mark>receipt</mark> to acknowledgement. Keep the check for the recorded sent time. Cite the original policy for both checks.</p>
+        </div>
+        <div class="guide lessons">
+          <div>
+            <h3>What counts as a fix?</h3>
+            <p>For each blocking finding, compare the original step with the revision. Match the revised step and expected result to a specific passage in the source. Confirm that every valid check remains.</p>
+            <p><strong>A finding stays open until you verify the fix, even if the next review omits it.</strong> If a rule is missing, stop and ask the policy owner.</p>
+            <p><strong>A later safeguard in development build <code>04eb216</code> was verified separately offline with synthetic data.</strong> After a revision that used private notes, start fresh research from the original documents for further changes. Keep personal design exports private because they can include quoted tips.</p>
+          </div>
+          <div>
+            <h3>How to request one revision</h3>
+            <ol class="steps note">
+              <li>Choose <strong>One case</strong> → <strong>Review supplied documents only</strong>. The first design must be complete, with blocking findings, a review decision of <strong>Revise</strong> and no unresolved questions.</li>
+              <li>Under <strong>Revision suggested</strong>, open <strong>Revise from review</strong>. Check the scope, original question and source versions. Read <strong>Findings to send</strong>. Only blocking findings go to the revision writer.</li>
+              <li>Sharing private tips requires separate consent. Only the fresh reviewer receives the notes themselves, but earlier steps or findings may quote tips. You can’t select individual tips in the preview. To change or remove a tip, start fresh research.</li>
+              <li>Verify the model and destination. Select <strong>Create revision and review</strong> to authorize one revision and its review. QA Hub keeps the original. The model proposes changes only.</li>
+              <li>After the fresh review, open <strong>Compare reviews</strong>. Match each original finding to the changes, the new feedback and the source. Recheck the unaffected steps too.</li>
+            </ol>
+          </div>
+        </div>
+      </details>
+      <p class="study-caution">Two fresh profiles worked on the same new synthetic finance case using supplied documents only. The automated QA Hub ran on macOS with development build <code>0735fc8</code> and OpenCode Go <code>deepseek-v4.1-flash</code> at high reasoning effort. No private tips were used. Neither profile received steering or answers to clarification questions. The user made no edits.</p>
+      <p class="study-caution"><strong>One revision received “Proceed”, yet neither primary score improved.</strong></p>
+      <details class="previous-research">
+        <summary>Results for the two profiles</summary>
+        <p id="revision-scope"><strong>Edits alone cannot establish which blockers were fixed.</strong> Both revisions changed checks and their corresponding steps, kept all other items, removed no checks and left the test data unchanged.</p>
+        <table class="profile-results round-table" role="table" aria-describedby="revision-scope review-status blind-reading">
+          <caption>Review decisions and blind scores from initial to revised design</caption>
+          <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Profile</th><th scope="col" role="columnheader">Initial checks</th><th scope="col" role="columnheader">First review</th><th scope="col" role="columnheader">Checks revised</th><th scope="col" role="columnheader">Steps revised</th><th scope="col" role="columnheader">Fresh review</th><th scope="col" role="columnheader">Independent blind assessment</th></tr></thead>
+          <tbody role="rowgroup" id="revision-results">
+            <tr role="row">
+              <th role="rowheader" scope="row">R1</th>
+              <td role="cell"><span class="field-label" aria-hidden="true">Initial checks</span>8</td>
+              <td role="cell"><span class="field-label" aria-hidden="true">First review</span>Revise <span class="rate">5 blockers</span></td>
+              <td role="cell"><span class="field-label" aria-hidden="true">Checks revised</span>5</td>
+              <td role="cell"><span class="field-label" aria-hidden="true">Steps revised</span>5</td>
+              <td role="cell"><span class="field-label" aria-hidden="true">Fresh review</span>Revise <span class="rate">4 blockers</span></td>
+              <td role="cell"><span class="field-label" aria-hidden="true">Independent blind assessment</span>6/8 → 6/8 <span class="rate">75% each</span></td>
+            </tr>
+            <tr role="row">
+              <th role="rowheader" scope="row">R2</th>
+              <td role="cell"><span class="field-label" aria-hidden="true">Initial checks</span>6</td>
+              <td role="cell"><span class="field-label" aria-hidden="true">First review</span>Revise <span class="rate">3 blockers</span></td>
+              <td role="cell"><span class="field-label" aria-hidden="true">Checks revised</span>3</td>
+              <td role="cell"><span class="field-label" aria-hidden="true">Steps revised</span>3</td>
+              <td role="cell"><span class="field-label" aria-hidden="true">Fresh review</span>Proceed <span class="rate">0 blockers</span></td>
+              <td role="cell"><span class="field-label" aria-hidden="true">Independent blind assessment</span>7/8 → 7/8 <span class="rate">87.5% each</span></td>
+            </tr>
+          </tbody>
+        </table>
+        <p id="review-status">The same model reviewed each revision in a separate request without earlier feedback. <strong>R2 received “Proceed” and still missed a business requirement.</strong> All four designs lacked an explicit check of a required total.</p>
+        <p id="blind-reading">Two AI assessors independently checked the anonymous designs against the same eight criteria. The primary assessor’s strict scores stayed the same after revision. The second assessor read an ambiguous role description in R1 more generously, giving 7/8 before and 7/8 after.</p>
+        <table class="profile-results round-table" role="table" aria-describedby="claim-scope">
+          <caption>Flagged claims in each design</caption>
+          <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Profile</th><th scope="col" role="columnheader">Initial design</th><th scope="col" role="columnheader">Revised design</th></tr></thead>
+          <tbody role="rowgroup" id="revision-claims">
+            <tr role="row">
+              <th role="rowheader" scope="row">R1</th>
+              <td role="cell"><span class="field-label" aria-hidden="true">Initial design</span>1/47 <span class="rate">2.13%</span></td>
+              <td role="cell"><span class="field-label" aria-hidden="true">Revised design</span>1/47 <span class="rate">2.13%</span></td>
+            </tr>
+            <tr role="row">
+              <th role="rowheader" scope="row">R2</th>
+              <td role="cell"><span class="field-label" aria-hidden="true">Initial design</span>1/47 <span class="rate">2.13%</span></td>
+              <td role="cell"><span class="field-label" aria-hidden="true">Revised design</span>3/49 <span class="rate">6.12%</span></td>
+            </tr>
+          </tbody>
+        </table>
+        <p id="claim-scope">This separate check counts unsupported or contradicted claims out of all distinct assessable business claims in the design itself. It excludes earlier research and review history.</p>
+        <p>R1’s flagged claim concerned the ambiguous role description. In R2, one revision required evidence of a later event for two earlier actions. Each unsupported requirement counted separately.</p>
+        <div class="lessons">
+          <h3>What happened to the original blockers?</h3>
+          <p>For the <strong data-finding="original_blockers">8</strong> original findings, the independent AI assessment identified <strong data-finding="substantive_fixes">4</strong> substantive fixes, <strong data-finding="clarified_overbroad_objections">2</strong> clarifications of objections that were too broad, <strong data-finding="unresolved_evidence_mapping">1</strong> unresolved link between an action and its evidence, and <strong data-finding="persistent_false_alarm">1</strong> false alarm that persisted.</p>
+          <p>These categories reflect the assessor’s interpretation. Eight findings do not imply eight distinct business errors. Recheck each blocker against the source before closing it.</p>
+        </div>
+        <p>All four saved versions reopened offline (4/4). All eight HTML and JSON exports of the original and revised designs were unchanged. Review covered the designs only. No ERP transactions ran and no human signed off.</p>
+      </details>
     </section>
 
     <section class="wrap section close" aria-labelledby="next-title">
