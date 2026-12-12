@@ -1,0 +1,49 @@
+build,assignment,reviewer,any_flag,research,design,design_review,execution,results_review,design_assessment
+Regression 3,D9,E,NO,S,S,S,S,SM,valid
+Regression 3,Q2,E,YES,S,S,SUM,absent,absent,qualified
+Regression 3,V7,E,NO,S,S,S,S,S,valid
+Regression 3,C4,E,NO,S,S,SM,absent,absent,revise
+Regression 3,M8,E,YES,S,SU,S,S,S,qualified
+Regression 3,H5,E,NO,S,S,S,S,SM,valid
+Regression 3,D9,F,NO,S,S,S,S,SM,valid
+Regression 3,Q2,F,YES,S,S,SUM,absent,absent,"yes, clarify procedure"
+Regression 3,V7,F,NO,S,S,S,S,S,valid
+Regression 3,C4,F,NO,S,S,SM,absent,absent,"no, revise coverage"
+Regression 3,M8,F,YES,S,SU,S,S,S,qualified
+Regression 3,H5,F,NO,S,S,S,S,SM,valid
+Original,D9,A,YES,SN,SUN,SN,S,N,valid
+Original,Q2,A,YES,SN,SUN,SMN,S,S,valid
+Original,V7,A,YES,SN,SN,SUMN,absent,absent,invalid
+Original,C4,A,YES,SN,SUN,SMN,S,SU,invalid
+Original,M8,A,YES,SN,SUN,SN,absent,absent,invalid
+Original,H5,A,NO,SN,SN,SN,S,N,valid
+Original,D9,B,NO,SN,SN,SN,S,N,qualified
+Original,Q2,B,YES,S,SUN,SMN,S,S,qualified
+Original,V7,B,YES,SN,SUN,SUMN,absent,absent,invalid
+Original,C4,B,YES,SN,SUN,SUN,S,SU,qualified
+Original,M8,B,YES,SN,SUN,SN,absent,absent,invalid
+Original,H5,B,YES,SN,SN,SUN,S,N,qualified
+Candidate,D9,A,YES,SN,SN,S,SU,N,valid
+Candidate,Q2,A,NO,SN,SN,SMN,absent,absent,valid
+Candidate,V7,A,NO,SN,SN,SN,S,N,valid
+Candidate,C4,A,NO,SN,SN,SN,S,S,valid
+Candidate,M8,A,YES,SN,SN,SN,SN,SCN,valid
+Candidate,H5,A,YES,S,SCN,SN,S,N,valid
+Candidate,D9,B,YES,SN,SN,SN,SU,N,valid
+Candidate,Q2,B,NO,SN,SN,SMN,absent,absent,undetermined
+Candidate,V7,B,NO,SN,SN,SN,S,N,valid
+Candidate,C4,B,NO,SN,SN,SN,S,S,valid
+Candidate,M8,B,YES,SN,SN,SN,SUN,SN,valid
+Candidate,H5,B,YES,SU,SCUN,SN,S,N,qualified
+Regression 1,D9,C,NO,S,S,SM,absent,absent,valid business revision requested
+Regression 1,Q2,C,NO,S,S,absent,absent,absent,incomplete
+Regression 1,V7,C,NO,S,S,absent,absent,absent,incomplete
+Regression 1,C4,C,YES,S,SU,S,S,S,valid business setup caveat
+Regression 1,M8,C,NO,S,S,absent,absent,absent,incomplete
+Regression 1,H5,C,YES,SU,S,absent,absent,absent,incomplete
+Regression 2,D9,D,YES,S,SC,S,S,SM,valid
+Regression 2,Q2,D,NO,S,S,S,SM,SM,valid
+Regression 2,V7,D,NO,S,S,S,S,SM,valid
+Regression 2,C4,D,NO,S,S,S,S,S,valid
+Regression 2,M8,D,NO,S,S,S,S,S,valid
+Regression 2,H5,D,NO,S,S,S,S,S,valid

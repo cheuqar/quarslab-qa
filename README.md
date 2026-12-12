@@ -4,7 +4,7 @@
 
 A meal policy says “over HK$300.” The form rejects exactly HK$300. Is the form wrong? QA Hub keeps the rule, the test you approved, what the browser saw and the review in one place. You can design the check before the site is ready.
 
-**Source preview** · [Test your own app](docs/testing-your-own-app.md) · [Import from GitHub or GitLab](docs/knowledge/git-requirements.md) · [MPL-2.0](LICENSE) · Project owner **Eurybia Technology Limited**
+**Source preview** · [First-encounter pilot](docs/first-encounter-pilot.md) · [Test your own app](docs/testing-your-own-app.md) · [Import from GitHub or GitLab](docs/knowledge/git-requirements.md) · [MPL-2.0](LICENSE) · Project owner **Eurybia Technology Limited**
 
 ## Start from source
 
@@ -66,7 +66,7 @@ For a different workflow, try the [workshop lending site](examples/loans/README.
 - **Models.** OpenCode Go has been exercised with a [signed-in CLI](docs/source-quickstart.md#use-an-existing-opencode-go-cli-session). Live dispatch with a Personal API key entered in the Hub still needs verification. Ollama and vLLM connections are experimental.
 - **Platforms.** Earlier launcher checks covered Apple silicon and a standard account on Windows Server 2025 x64. Windows 11 desktop and Intel Mac setup still need native verification. This preview provides source. [Private archive builds](personal/README.md#build-a-private-preview) and [Linux Compose](deploy/README.md) have separate setup instructions.
 
-Local browser checks with synthetic applications and scripted model replies exercise the new workflow. They do not establish how reliably a live model can navigate an unfamiliar site.
+In our [live-model pilot on two fictional sites](docs/first-encounter-pilot.md), the latest tested build produced a correct, verifiable verdict on **1/6 tasks**. It caught the planted defect. Two independent AI reviewers flagged unsupported statements in the same **2/6 tasks**. The six tasks were reused during development, so these results cannot predict performance on your site.
 
 ## Documentation
 

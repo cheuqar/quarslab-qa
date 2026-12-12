@@ -41,6 +41,8 @@ A case built for a **registered starting document** has a narrower contract. It 
 
 The worker observes supported controls and checks them again before acting. It can handle some tables, dialogs and custom controls. Anonymous sites can use page JavaScript. Signed-in pages disable it and preserve verified text, field states and action records without screenshots or video. Protected single-page apps, enterprise SSO, MFA, cross-site sign-in, arbitrary widgets and automatic reuse of a previous route remain outside the verified scope. A live model may still need your help to find a route or interpret a label.
 
+In [pilot task H5](first-encounter-pilot.md#what-a-tester-received), the browser found the right plant and showed mineral oil under “Care prescribed”. The review could not verify that this label meant “Assigned intervention” on that record. The result stayed **Inconclusive**. Check the field’s meaning before accepting a matching value.
+
 ### When you need to save
 
 Use a separate case and an approved test account. **Inspect page for forms** visits the page and can suggest ordinary same-site POST forms. It skips script-triggered actions. Check the save URL with the site owner. Approve the project’s save path, then authorize the specific save and any same-record lookup for the run.

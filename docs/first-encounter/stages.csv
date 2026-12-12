@@ -1,0 +1,49 @@
+build,reviewer,stage,assigned,flagged,gradable,absent,nonfactual_only,no_factual_output,any_missing,ungradable_only,flagged_assignments
+Regression 3,E,research,6,0,6,0,0,0,0,0,none
+Regression 3,E,design,6,1,6,0,0,0,0,0,M8
+Regression 3,E,design_review,6,1,6,0,0,0,2,0,Q2
+Regression 3,E,execution,6,0,4,2,0,2,0,0,none
+Regression 3,E,results_review,6,0,4,2,0,2,2,0,none
+Regression 3,E,any_stage,6,2,6,0,0,0,4,0,Q2 M8
+Regression 3,F,research,6,0,6,0,0,0,0,0,none
+Regression 3,F,design,6,1,6,0,0,0,0,0,M8
+Regression 3,F,design_review,6,1,6,0,0,0,2,0,Q2
+Regression 3,F,execution,6,0,4,2,0,2,0,0,none
+Regression 3,F,results_review,6,0,4,2,0,2,2,0,none
+Regression 3,F,any_stage,6,2,6,0,0,0,4,0,Q2 M8
+Original,A,research,6,0,6,0,0,0,0,0,none
+Original,A,design,6,4,6,0,0,0,0,0,D9 Q2 C4 M8
+Original,A,design_review,6,1,6,0,0,0,3,0,V7
+Original,A,execution,6,0,4,2,0,2,0,0,none
+Original,A,results_review,6,1,2,2,2,4,0,0,C4
+Original,A,any_stage,6,5,6,0,0,0,3,0,D9 Q2 V7 C4 M8
+Original,B,research,6,0,6,0,0,0,0,0,none
+Original,B,design,6,4,6,0,0,0,0,0,Q2 V7 C4 M8
+Original,B,design_review,6,3,6,0,0,0,2,0,V7 C4 H5
+Original,B,execution,6,0,4,2,0,2,0,0,none
+Original,B,results_review,6,1,2,2,2,4,0,0,C4
+Original,B,any_stage,6,5,6,0,0,0,2,0,Q2 V7 C4 M8 H5
+Candidate,A,research,6,0,6,0,0,0,0,0,none
+Candidate,A,design,6,1,6,0,0,0,0,0,H5
+Candidate,A,design_review,6,0,6,0,0,0,1,0,none
+Candidate,A,execution,6,1,5,1,0,1,0,0,D9
+Candidate,A,results_review,6,1,2,1,3,4,0,0,M8
+Candidate,A,any_stage,6,3,6,0,0,0,1,0,D9 M8 H5
+Candidate,B,research,6,1,6,0,0,0,0,0,H5
+Candidate,B,design,6,1,6,0,0,0,0,0,H5
+Candidate,B,design_review,6,0,6,0,0,0,1,0,none
+Candidate,B,execution,6,2,5,1,0,1,0,0,D9 M8
+Candidate,B,results_review,6,0,2,1,3,4,0,0,none
+Candidate,B,any_stage,6,3,6,0,0,0,1,0,D9 M8 H5
+Regression 1,C,research,6,1,6,0,0,0,0,0,H5
+Regression 1,C,design,6,1,6,0,0,0,0,0,C4
+Regression 1,C,design_review,6,0,2,4,0,4,1,0,none
+Regression 1,C,execution,6,0,1,5,0,5,0,0,none
+Regression 1,C,results_review,6,0,1,5,0,5,0,0,none
+Regression 1,C,any_stage,6,2,6,0,0,0,1,0,C4 H5
+Regression 2,D,research,6,0,6,0,0,0,0,0,none
+Regression 2,D,design,6,1,6,0,0,0,0,0,D9
+Regression 2,D,design_review,6,0,6,0,0,0,0,0,none
+Regression 2,D,execution,6,0,6,0,0,0,1,0,none
+Regression 2,D,results_review,6,0,6,0,0,0,3,0,none
+Regression 2,D,any_stage,6,1,6,0,0,0,3,0,D9
