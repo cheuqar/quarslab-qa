@@ -10,7 +10,7 @@ node personal/start-source.mjs
 
 The first launch needs internet access for upstream downloads. The launcher starts the browser worker, the local practice site and QA Hub, then opens the Hub in your browser. Use Ctrl+C or `node personal/start-source.mjs stop` to stop the services. The next launch can reuse downloads for the same source and Node.js version. For a standalone archive, see the [personal package build](../personal/README.md#build-a-private-preview).
 
-Try the [meal expense exercise](../README.md#try-the-meal-expense-exercise) or [design a test before connecting your own site](testing-your-own-app.md#design-a-test-without-a-site). You can [import public GitHub or GitLab documents](knowledge/git-requirements.md) without installing Git or connecting a model. Private reads require a separate [protected grant](knowledge/git-requirements.md#optional-private-access). Never pass a token on the command line.
+For a first user acceptance test, [check a fictional insurance decision letter](harbor-fern-claims-lab.md) or [design a test before connecting your own site](testing-your-own-app.md#design-a-test-without-a-site). Harbor Fern uses a separate local site, Python and PDF tools. Choose **Create a project** for the claims walkthrough. You can [import public GitHub or GitLab documents](knowledge/git-requirements.md) without installing Git or connecting a model. Private reads require a separate [protected grant](knowledge/git-requirements.md#optional-private-access). Never pass a token on the command line.
 
 ### Windows x64
 
@@ -127,7 +127,7 @@ $env:ASTRA_DEMO_ORIGIN = 'http://127.0.0.1:3082'
 node apps/hub/start.mjs
 ```
 
-Open [QA Hub](http://127.0.0.1:3080/) in your browser. Read `.astra-data/hub-password` locally and paste its contents into the sign-in form. Follow the [meal expense exercise](../README.md#try-the-meal-expense-exercise). Use Ctrl+C in each terminal to stop the services, starting with QA Hub. To reopen a saved run, restart QA Hub with the same data directory and URL, sign in and open its saved link.
+Open [QA Hub](http://127.0.0.1:3080/) in your browser. Read `.astra-data/hub-password` locally and paste its contents into the sign-in form. For a check of the three local services, see the [bundled practice site reference](../personal/README.md#bundled-practice-site-reference). Use Ctrl+C in each terminal to stop the services, starting with QA Hub. To reopen a saved run, restart QA Hub with the same data directory and URL, sign in and open its saved link.
 
 For different ports, update the listening ports and their matching origin and endpoint settings together. Use the same practice origin whenever you reopen an existing practice project. The personal Hub and worker listen on IPv4 loopback. Keep them on the same computer.
 

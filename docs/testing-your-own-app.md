@@ -1,10 +1,10 @@
 # Test your own web app with QA Hub
 
-A decision letter names a payee. The policy says who should receive payment. To judge the letter, you need the applicable rule, the right claim and the name shown in the payee field. A matching name elsewhere on the page proves very little.
+Before a service desk supplies a copy of a medical claim decision, it needs to know who should receive it. For user acceptance testing (UAT), identify the governing rule, the right claim and the name in the letter’s payee field. A matching name elsewhere on the page proves very little.
 
 This guide uses that example to separate two decisions. **Is this a good test?** You can answer from the documents. **Can the browser verify it?** That depends on the site, the permissions you grant and the evidence the browser can collect.
 
-[Start QA Hub from source](../README.md#start-from-source) · [Try a complete local exercise](../README.md#try-the-meal-expense-exercise)
+[Start QA Hub from source](../README.md#start-from-source) · [Try the Harbor Fern claims walkthrough](harbor-fern-claims-lab.md)
 
 ## Design a test without a site
 

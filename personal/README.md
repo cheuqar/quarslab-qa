@@ -1,12 +1,14 @@
 # quarslab QA Personal Edition
 
+Use QA Hub to prepare a user acceptance test from business documents, check one approved web application and reopen the evidence. For a first check, [trace the recipient on a fictional insurance decision letter](#try-your-first-case-and-switch-to-your-own-site).
+
 Project owner **Eurybia Technology Limited**.
 
 This guide covers the unsigned private preview, which bundles Node.js, Chromium and QA Hub. You can also [start from source](https://github.com/cheuqar/quarslab-qa/blob/main/docs/source-quickstart.md) or [build a private preview](#build-a-private-preview). Ask the package provider for the matching ZIP, `.sha256` file and installer script. Run the installer from your normal user account.
 
 ## Install and open QA Hub
 
-Put the ZIP, matching `.sha256` file and installer script in the same folder. These commands use your Downloads folder. The installer checks the ZIP digest, extracts the package to your user application folder and opens QA Hub and the local expense practice site.
+Put the ZIP, matching `.sha256` file and installer script in the same folder. These commands use your Downloads folder. The installer checks the ZIP digest, extracts the package to your user application folder and opens QA Hub and its [bundled practice site](#bundled-practice-site-reference).
 
 ### macOS
 
@@ -56,18 +58,13 @@ QA Hub uses port 3080 by default. The practice site uses 3082. If a port is in u
 
 ## Try your first case and switch to your own site
 
-1. On the QA Hub home page, open **Try the meal expense exercise**. Check the local test site, pages it can read and what it can save. Choose **Create practice project** and open the included expense policy.
-2. Open **Start new research**. Connect your own model to send a question. Choose **Use the practice question** or write your own. Check the destination and data before sending. Open each citation that supports a test expectation.
-3. Confirm the scope and select the applicable sources. For a save and readback exercise, use HK$299.99 with a blank business explanation. Choose **Confirm and generate cases** and review the design and its independent review. If QA Hub requests an answer, use the field in the run. In research it rechecks the answer against the original excerpts. In design, **Save answer and generate cases** creates a linked version under the same confirmed scope.
-4. When the case is **Ready to run**, review the test data and authorize the browser run. Enable the specific save action for one new draft. The exercise uses **Find a draft**, the newly issued **Draft ID** and **Find draft** to verify the saved record after leaving the confirmation page. If your practice project predates that lookup, return home and choose **Create practice project** again. The old project retains its original permissions and history.
-5. From the result, open the observations and evidence. Save the run URL, stop and start QA Hub, then open the same run from your project.
+**Can the service desk send this decision letter?** In the fictional [Harbor Fern walkthrough](#try-the-claims-lab), the claims assessor has made a decision. Your task is to check whether the letter names the registered payee for that claim. Use the separate Harbor Fern application for the claim and **Create a project** in QA Hub for the test.
 
-<details>
-<summary>Check your practice results</summary>
-
-At HK$299.99 with a blank explanation, check the success page and the record reopened by its issued ID. At HK$300.00 the policy still permits a blank explanation, but the practice site rejects it. The mismatch is intentional. At HK$300.01 a visible rejection matches the policy when the explanation is blank. Use separate evidence for any assertion about what the site stored.
-
-</details>
+1. Prepare a synthetic claim manually as the registered representative. Switch to the assessor to record a decision. Return to the representative and copy the exact link to the letter.
+2. Import the schedule, claims circular and reprint instructions. Check the registered payee on the original schedule. With a [model connected](#model-settings), review the destination and data, then ask which role should receive the letter. Open each citation supporting an expectation.
+3. Confirm the scope and applicable sources. Choose **Confirm and generate cases**. Review the case and separate design review. Check the claim reference, policy number and field to read. If the reviewer asks a question, use the answer field in the run. In design, **Save answer and generate cases** creates a linked version under the same scope.
+4. Verify the representative’s role for the exact letter. When the case is **Ready to run**, approve one read. Compare the observed payee with the saved expectation. Keep the question open if the browser cannot verify the claim or field.
+5. Save the run URL, stop and restart QA Hub, then reopen the sources, browser observation and verdict from your project.
 
 ### Test your own site
 
@@ -83,7 +80,7 @@ For protected flows, choose **Show verified observation** in the run console to 
 
 ## Try the claims lab
 
-Follow the [Harbor Fern Claims Lab walkthrough](../docs/harbor-fern-claims-lab.md) to install the fictional site, prepare a claim, confirm a role on the original PDF, and run a read-only Decision letter test with QA Hub.
+The [Harbor Fern Claims Lab walkthrough](https://github.com/cheuqar/quarslab-qa/blob/main/docs/harbor-fern-claims-lab.md) covers the source launcher and a separately downloaded lab. Use the source setup to reproduce that check. It requires Python 3.10 or newer for the site, Poppler for the PDF checks and a configured model for research, review and execution. The walkthrough links to the participant guide, business documents and credits. The recorded check covers the recipient on an existing letter.
 
 ## Rerun cases and share a report
 
@@ -142,7 +139,7 @@ Ollama added stateless Responses in version 0.13.3. Use a vLLM version with a Re
 
 Loopback tells you where QA Hub sends the request. To keep inference on your computer, select a model that runs there, such as an installed Ollama model, and check whether the service forwards requests.
 
-With **Start QA Demo**, create the expense practice project and choose **Use the practice question** from **Start new research**. Open the citations and compare them with version 1.1 of `examples/expenses/knowledge/expense-policy.md` in the installation folder. EXP-02 line 18 supports leaving the business explanation blank for a Meal expense at exactly HK$300. The explanation is required at HK$300.01. EXP-03 line 24 describes lookup by the issued Draft ID and checking that the same record has the saved field values. Review the fixed amounts, expectations and independent review. To practice save and readback, use a Meal expense of HK$299.99 with a blank explanation. Use synthetic data, explicitly authorize saving and check the observations, reopening evidence and result in the run console.
+For a local check with synthetic data after connecting a model, see the [bundled practice site reference](#bundled-practice-site-reference).
 
 ## Optional WeKnora connection
 
@@ -192,3 +189,19 @@ For build-only use, stop before running the installer. To build another platform
 The private preview uses `quarslab-qa-personal-p5-ab-preview-<platform>.zip` and release channel `private-p5-ab-preview`. Use the installer and checksum from the same preview. For an earlier preview, use the build script and installers from its recorded version. The ZIP includes this guide as `README.md` at its root. `runtime/release.json` records the product and project owner, the commit when built from a commit, the tree, component versions, upstream digests, Chromium source, packaged product paths and individual file digests. The companion checksum covers the full ZIP.
 
 The Node.js digest comes from its release manifest. Playwright package integrity values come from the lockfile. The Chrome archive comes from the pinned Playwright CDN path and is checked against the recorded digest. Upstream notices ship with the corresponding components. Public distribution of the installer still needs signing, redistribution review, and native verification on Intel Mac and Windows 11 x64.
+
+## Bundled practice site reference
+
+Use these steps to check the local services, a single save and retrieval by the issued ID. The source launcher starts this site automatically. For the private package, stop the running services and open **Start QA Demo**. Harbor Fern runs separately.
+
+1. Open **Try the meal expense exercise**. Review the local site and allowed actions. Choose **Create practice project**. A new project picks up the current policy and site permissions. Existing projects keep their history.
+2. Open **Start new research** and choose **Use the practice question**. With a [model connected](#model-settings), review the destination and approve sending the synthetic question and excerpts. Compare citations with `examples/expenses/knowledge/expense-policy.md` version 1.1. EXP-02 line 18 covers the explanation. EXP-03 line 24 covers reopening the draft.
+3. Choose **One case** for a Meal expense of HK$299.99 with a blank explanation. In **Scope to verify**, give **Expense reference** a short description with spaces such as “Team meal near the office”. An ID-like reference can make the lookup ambiguous. Select the applicable excerpts and choose **Confirm and generate cases**. Check the data, steps, expectations and independent review.
+4. When the case is **Ready to run**, check the start page and authorize one new synthetic draft and the same-record lookup. Choose **Authorize and run**. Verify that the browser leaves the confirmation, enters the issued **Draft ID** in **Find a draft**, chooses **Find draft** and reopens that record. If lookup fails, keep the issued ID and check **Saved drafts** before considering another save.
+5. Compare the observations with the original expectation. Save the run link, restart QA Hub and reopen the evidence. To check the boundary, start another research run and choose **Three threshold cases (below, at and above)**.
+
+| Meal with a blank explanation | Expected behavior | Verification |
+| --- | --- | --- |
+| HK$299.99 | A blank explanation is allowed. | Check the same draft ID and saved fields after reopening. |
+| HK$300.00 | A blank explanation is allowed. | The practice site deliberately rejects it. Record the mismatch. |
+| HK$300.01 | An explanation is required. | A visible rejection matches the rule. A message alone cannot establish whether the server stored a record. |

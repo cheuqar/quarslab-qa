@@ -1,6 +1,8 @@
 # Choosing a QA tool
 
-Start with the result someone needs from your testing. A release engineer may need a regression test that runs on every change. A QA lead may need a shared case library and approval history. A business tester may need to show which rule applied, what the site displayed and why the result was accepted or disputed.
+A medical claim is partly approved. The decision letter opens, shows the right claim number and names the policyholder. **Can the service desk send it?** In the fictional [Harbor Fern walkthrough](harbor-fern-claims-lab.md), the policy names someone else as the registered payee.
+
+Choose a tool for the decision you need to make. A release engineer may want a repeatable check that the right letter opens after every change. A claims specialist doing **user acceptance testing (UAT)** needs to verify who can act, who should receive the letter and which source governs an exception. A QA lead may need both kinds of evidence and a record of who accepted the remaining risk.
 
 This guide reflects public documentation reviewed in December 2026. Use it to shortlist tools and try one of your own test cases before choosing.
 
@@ -8,11 +10,11 @@ This guide reflects public documentation reviewed in December 2026. Use it to sh
 
 Try [quarslab QA Personal Edition](personal-edition.md) to evaluate one web application at a time. Start with a business document and prepare a check another tester can verify without writing a test script. In the local browser-based QA Hub, you check the source behind an expected result, review the case and authorize the browser run. Separate design and result reviews help you check the evidence. You can reopen the saved sources, observations and verdict after restarting QA Hub.
 
-In the fictional claims exercise, a tester checks who should receive a payment on the original policy page. QA Hub reads the decision letter under the approved role, records the claim and policy identifiers and captures the payee field. A reviewer can reopen the original policy and browser observation to check the verdict. [Decision-letter walkthrough](harbor-fern-claims-lab.md#6-reopen-and-verify-the-evidence)
+In an [earlier Personal Edition check](harbor-fern-claims-lab.md#6-reopen-and-verify-the-evidence), a tester filed the synthetic claim, recorded the decision manually and confirmed the registered payee on the original schedule. QA Hub read the existing letter as the representative and captured the claim reference, policy number and payee. A reviewer could reopen the evidence after restart. This result covers one read-only check.
 
 The source preview needs Node.js and a first-run Chromium download. The Windows x64 source launcher was exercised on Windows Server 2025, and Windows 11 desktop launch still needs testing. Live OpenCode Go use was exercised through a signed-in OpenCode CLI. Live use of a Personal API key entered in QA Hub still needs verification. With an external model, approved inputs go to that service. [Start from source](../README.md#start-from-source) · [Model setup](../personal/README.md#model-settings)
 
-For a team testing a shared rule across multiple applications, [try quarslab QA Enterprise](enterprise.md). Its trial example checks whether a navigation repair preserves the original acceptance criteria and still reveals a real defect.
+For a team testing across applications, [evaluate quarslab QA Enterprise](enterprise.md#try-it-with-one-policy-change). Ask the team to follow a correction from intake to the assessor’s queue, then check the decision letter and remittance advice against the same claim. Try a moved link and a wrong payee separately. The proposed trial tests whether a permitted navigation repair still exposes the business error.
 
 ## Enterprise platforms
 

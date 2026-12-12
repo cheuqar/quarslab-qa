@@ -10,7 +10,7 @@ The Hub can read selected documents from GitHub.com and GitLab.com without a mod
 4. Filter paths and select documents. **Preview changes** downloads only selected blobs, checks file integrity and shows a sample, reading limits and the proposed change. Inspect the source itself for the full rule and exceptions. Confirm permission to save the originals and choose **Import this version**.
 5. Open a document to see its verified local copy, original SHA-256, reader, repository ID, requested revision, commit, blob and import time. The link to the exact revision opens the external service only if you choose it. Start research in the project. Review model permissions before sending any text.
 
-For a practice file, choose GitHub.com, `cheuqar/quarslab-qa`, revision `8dde3b942631d07bbd1ca7cf33986a578903ae39` and `examples/expenses/knowledge/expense-policy.md`. Compare the original with the [local practice policy](../../examples/expenses/knowledge/expense-policy.md) for that revision.
+To try a public import, choose GitHub.com, `cheuqar/insurance-claims-qa-lab`, revision `c5102db594c3701191203fd7a9daca1e75c078fe` and `materials/README.md`. Compare the saved copy with the [Harbor Fern business materials index at that revision](https://github.com/cheuqar/insurance-claims-qa-lab/blob/c5102db594c3701191203fd7a9daca1e75c078fe/materials/README.md). The index points to the documents. To check a recipient, [import the original schedule and circulars](../harbor-fern-claims-lab.md#3-import-and-check-the-business-sources) as well. For a blind exercise, stay with the assigned participant package because the full repository includes the answers.
 
 ## Compare an update
 

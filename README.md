@@ -1,14 +1,22 @@
 # quarslab QA Personal Edition
 
-**Turn a business rule into a browser test you can check later.**
+**The claim was partly approved. Can the service desk send the decision letter?**
 
-A meal policy says “over HK$300.” The form rejects exactly HK$300. Is the form wrong? QA Hub keeps the rule, the test you approved, what the browser saw and the review in one place. You can design the check before the site is ready.
+In Harbor Fern, a fictional insurance portal, Mara Vale files a medical claim for her child, Robin. The assessor records a decision. The letter shows the right claim number but names the policyholder, Ellis Vale, as payee. The policy schedule names **Mara**. The service desk must refer the discrepancy to Claims Operations before sending a copy.
 
-[Personal Edition](docs/personal-edition.md) is an open-source tool for **one tester evaluating one web application at a time**. Try it with a sample policy, then use it for your own regression checks. Use **Projects** to switch between your practice work and your applications.
+A browser test can confirm that the letter opens. In **user acceptance testing (UAT)**, a claims specialist also checks whether it names the right recipient and explains the award.
 
-**Testing across a portfolio of applications?** Eurybia Technology Limited offers [quarslab QA Enterprise](docs/enterprise.md) with multi-step requests, governed self-healing and feature customization. [See how to evaluate it in a trial](docs/enterprise.md#try-it-with-one-policy-change).
+[Try the claims walkthrough](docs/harbor-fern-claims-lab.md) · [Start from source](#start-from-source) · [Test your own app](docs/testing-your-own-app.md) · [Evaluate Enterprise](docs/enterprise.md#try-it-with-one-policy-change)
 
-**Source preview** · [First-encounter pilot](docs/first-encounter-pilot.md) · [Test your own app](docs/testing-your-own-app.md) · [Import from GitHub or GitLab](docs/knowledge/git-requirements.md) · [MPL-2.0](LICENSE) · Project owner **Eurybia Technology Limited**
+![QA Hub shows the expected payee Mara Vale, the observed payee Ellis Vale and an independent finding of Difference found for claim HF-C00001.](docs/assets/harbor-fern/run-result.png)
+
+*In this [earlier Dune run](docs/harbor-fern-claims-lab.md#6-reopen-and-verify-the-evidence), a tester filed and decided the claim manually. QA Hub read the existing letter as the registered representative. The review found the wrong payee. The check covered the letter’s recipient only.*
+
+[Personal Edition](docs/personal-edition.md) is an open-source tool for one tester working on one web application at a time. In QA Hub, turn business documents into a test, review it before the site is ready, authorize a browser check and reopen the evidence. Switch between separate projects under **Projects**.
+
+For teams, [quarslab QA Enterprise](docs/enterprise.md) offers multi-step requests across applications, governed self-healing and customization. In a trial, follow one claim from intake to both notices and ask the business owner to decide what evidence would justify release.
+
+**Source preview** · [MPL-2.0](LICENSE) · Project owner **Eurybia Technology Limited** · [Lab sources and credits](docs/harbor-fern-claims-lab.md#credits)
 
 ## Start from source
 
@@ -24,44 +32,31 @@ Source launch has been exercised on Apple silicon and Windows Server 2025 x64. [
 
 **Without a model**, create a project, inspect source documents or reopen saved evidence. **For research, design, review and execution**, [connect a model](personal/README.md#model-settings) and check the destination and data before you approve a request. A local Hub can send excerpts, selected tester notes, test data and browser observations to an external model. Provider charges may apply.
 
-<details>
-<summary>See an actual QA Hub result</summary>
+## Follow one claim from policy to evidence
 
-In this earlier Personal Edition example from 11 December 2026, the fictional Harbor Fern policy named Mara Vale as the payee. The decision letter named Ellis Vale. [Follow the evidence from the policy to the letter](docs/harbor-fern-claims-lab.md#6-reopen-and-verify-the-evidence).
+The [Harbor Fern walkthrough](docs/harbor-fern-claims-lab.md) uses a separate local application with synthetic accounts and documents. It needs Python 3.10 or newer and Poppler for the PDF checks. In QA Hub choose **Create a project**. The bundled practice site is a different application.
 
-![QA Hub shows Mara Vale as the expected payee, Ellis Vale in the letter and an independent verdict of Difference found.](docs/assets/harbor-fern/run-result.png)
+1. **Establish the rule.** Read the claims circular and the instructions for reprinting notices. Confirm the **Registered payee** row on the original HF-2048 policy schedule. The representative, insured person and policyholder have different responsibilities.
+2. **Review the case.** Decide how to identify the claim, the policy and the exact field on the letter. Check the proposed steps and separate design review. A name elsewhere on the page cannot settle the question.
+3. **Authorize one read.** After manual setup, verify the representative’s account and approve the exact letter. Compare the observed **Payee** with the saved expectation. Leave the result open if you cannot verify the record or field.
+4. **Hand over the finding.** Restart QA Hub and reopen the source, observation and verdict. A colleague should be able to explain what needs correction and what remains untested.
 
-</details>
+There is more to accepting the workflow. The benefit guide excludes companion charges. The service desk still needs to see each zero award and its reason on both the decision letter and the remittance advice. That’s a [separate acceptance test](docs/enterprise.md#try-it-with-one-policy-change).
 
 ## Choose where to start
 
 | Your task | First step | What to check |
 | --- | --- | --- |
-| Try a complete example | [Create a practice project](#try-the-meal-expense-exercise) | Compare three amounts, then reopen a saved draft by its issued ID. |
+| Check a claim | [Prepare a fictional claim](docs/harbor-fern-claims-lab.md#2-prepare-one-decided-claim-in-harbor-fern) | Trace the payee from the original schedule to the decision letter and reopen the finding. |
 | Write tests before a site exists | [Import requirements and ask a question](docs/testing-your-own-app.md#design-a-test-without-a-site) | Check citations, exceptions and the separate design review. Download the design as printable HTML or JSON. |
 | Review a policy change | [Select documents from GitHub.com or GitLab.com](docs/knowledge/git-requirements.md) | Check the pinned commit and paths. Refresh manually to see changes and cases to revisit. |
 | Test an existing record | [Connect an approved test site](docs/testing-your-own-app.md#connect-a-site-and-start-read-only) | Look for the right record and field in the browser evidence, including when several rows have an **Open** button. |
 | Help with an unfamiliar field | [Show QA Hub the label on the page](docs/project-memory.md) | Keep the original result. Review a linked read-only case and see whether the browser used your label on the right record. |
 | Practice on a new site | [Try the nursery or ceramics studio](examples/first-encounter/README.md) | Design a check from one rule file, then start a disposable site. Inspect a record or request an allocation once. |
 
-## Try the meal expense exercise
+<a name="try-the-meal-expense-exercise"></a>
 
-1. In **Try the meal expense exercise**, review the allowed actions and choose **Create practice project**. Open the [expense draft policy](examples/expenses/knowledge/expense-policy.md). Use a new practice project to pick up the current policy and site permissions.
-2. In **Start new research**, choose **Use the practice question**. Check the model destination, approve sending the synthetic question and sources, and open the cited rule. If QA Hub asks for details, answer in the run.
-3. For a first save, use **One case** for a Meal expense of HK$299.99 with a blank explanation. In **Scope to verify**, give **Expense reference** a short description with spaces, such as “Team meal near the office”. Select the applicable excerpts and choose **Confirm and generate cases**. Review the proposed data, steps, expected results and independent design review. To explore the boundary, start another research run and choose **Three threshold cases (below, at and above)**.
-4. When the case is **Ready to run**, check the start page, permitted actions and data. For the save exercise, allow one new synthetic draft and the same-record lookup. Choose **Authorize and run**. Check that the browser leaves the confirmation, uses **Find a draft** with the issued **Draft ID**, then reopens that draft. A reference that looks like another ID can stop the automatic lookup. If the draft does not reopen, keep any issued **Draft ID** and check **Saved drafts** before considering another save.
-5. Open the observations for each check. Compare them with the original expectation. Save the run link, stop and restart QA Hub, then reopen the run through the project or saved link.
-
-<details>
-<summary>Check your practice results</summary>
-
-| Meal with a blank explanation | What the policy says | What to look for |
-| --- | --- | --- |
-| HK$299.99 | A blank explanation is allowed. | Check the same draft ID and saved fields after reopening. |
-| HK$300.00 | A blank explanation is still allowed. | The practice site deliberately rejects it. Finding this difference is a useful QA result. |
-| HK$300.01 | An explanation is required. | A visible rejection matches the rule. A message alone cannot establish whether the server stored a record. |
-
-</details>
+For the local site that starts with QA Hub, see the [bundled practice site reference](personal/README.md#bundled-practice-site-reference).
 
 ## Practice before opening a site
 
@@ -73,11 +68,11 @@ node examples/first-encounter/run.mjs
 
 Choose one goal. Use only its matching rule file and the goal to design the test. Then follow the guide to launch a fictional nursery or ceramics studio on your computer. Use synthetic data only. Each site keeps its records in memory until you stop it. You can practice manually with Node.js alone. QA Hub uses its own model and browser setup.
 
-For a different workflow, try the [workshop lending site](examples/loans/README.md) or [read a fictional decision letter](docs/harbor-fern-claims-lab.md). The [earlier decision-letter retest](docs/harbor-fern-qa-hub-011-retest.md) documents the behavior of version 0.1.1.
+For a different workflow, try the [workshop lending site](examples/loans/README.md).
 
 ## When the page uses a different name
 
-The policy says **Registered payee**. The letter says **Payment recipient**. If you know the two mean the same thing on this letter, open **Help QA Hub** and pair the field names. Leave out the answer you expect.
+The policy says **Registered payee**. The letter says **Payee**. In an [earlier decision-letter retest](docs/harbor-fern-qa-hub-011-retest.md), the tester clarified the caption before a fresh read. In the current preview, if you know the two labels mean the same thing on this letter, open **Help QA Hub** and pair them. Leave out the answer you expect.
 
 Choose **Use once** or **Remember for this project**. Saving a note keeps it local. Select it for a linked review, then authorize a fresh read. Under **What shaped this result?**, check which field the browser actually read. A note sent to a model may go unused.
 

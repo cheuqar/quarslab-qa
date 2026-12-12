@@ -4,7 +4,7 @@
 
 ## Decision
 
-Personal Edition is designed for one tester evaluating one web application at a time. **Projects** lets the tester create, reopen and switch between projects. A tester can keep the meal exercise separate from work on other applications.
+Personal Edition is designed for one tester evaluating one web application at a time. **Projects** lets the tester create, reopen and switch between projects. A tester can keep the fictional claims exercise separate from work on other applications.
 
 Keep related requirements, decisions, cases and evidence in the same project across builds. A tester can revisit the original sources and expectations or research a changed rule. Each rerun needs its own authorization and evidence. Earlier results retain the sources and observations used at the time.
 

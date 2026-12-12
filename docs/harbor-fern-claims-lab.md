@@ -1,6 +1,10 @@
 # Test a claims decision letter with QA Hub
 
-Use a fictional medical claims site to turn a policy rule into a browser test. You will prepare one claim in Harbor Fern, check the source in QA Hub, review a generated case, run it as the registered representative and reopen the evidence. The test asks whether the **Decision letter** shows the registered payee for the same claim. Keep the answer key closed until you have saved your result.
+A service desk colleague has been asked for a copy of a child’s medical claim decision. **Does the Decision letter name the registered payee for this claim?** This user acceptance testing (UAT) exercise uses Harbor Fern, a fictional insurance application with synthetic records.
+
+You will file the claim as the registered representative and record a decision as the claims assessor. These are manual setup steps. Then use QA Hub to confirm the policy sources, review a case, authorize a single read as the representative and reopen the evidence. The check covers the recipient on an existing letter. Calculating benefits and verifying the remittance advice require separate tests.
+
+The participant ZIP includes a [user guide](https://github.com/cheuqar/insurance-claims-qa-lab/blob/v0.1.0/tools/participant-readme.md) for operating the lab and a [business materials index](https://github.com/cheuqar/insurance-claims-qa-lab/blob/v0.1.0/materials/README.md). Use the field workbook to locate information and the current policy and circulars to determine the rules. The full repository contains answers. For a blind exercise, open `README.md` and `materials/README.md` inside the assigned ZIP and keep the answer key closed until you have saved your result.
 
 ## 1. Start both apps
 
@@ -40,7 +44,7 @@ py -3 run.py --db .lab/walkthrough.sqlite3
 
 If your Python installation provides `python` instead of `py`, use `python run.py --db .lab/walkthrough.sqlite3`.
 
-Keep both windows open. The first QA Hub launch downloads Chromium and browser tools. Open [QA Hub](http://127.0.0.1:3080/) and [Harbor Fern](http://127.0.0.1:8765/) in separate tabs. QA Hub normally opens and signs you in. If it asks for a password, use the local `hub-password.txt` created by your launcher. The bundled meal expense site starts separately on port 3082. [QA Hub launch and data folders](source-quickstart.md)
+Keep both windows open. The first QA Hub launch downloads Chromium and browser tools. Open [QA Hub](http://127.0.0.1:3080/) and [Harbor Fern](http://127.0.0.1:8765/) in separate tabs. QA Hub normally opens and signs you in. If it asks for a password, use the local `hub-password.txt` created by your launcher. The bundled practice site on port 3082 is separate from Harbor Fern. [QA Hub launch and data folders](source-quickstart.md)
 
 If port 3080 is occupied, add `--port=3081` to the QA Hub command. If port 3082 is occupied, add `--demo-port=3083` to the same command. If port 8765 is occupied, add `--port 8766` to the Harbor Fern command. Use the port printed by each app. Replace `8765` everywhere you register Harbor Fern in QA Hub, including in the static resource URLs in step 4. For a new exercise, choose a new database filename and a separate QA Hub project. Keep your existing database and Hub profile to resume.
 

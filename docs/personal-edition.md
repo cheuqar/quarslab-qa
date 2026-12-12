@@ -1,10 +1,20 @@
 # What can I do with Personal Edition?
 
-[Personal Edition](../README.md#start-from-source) is an open-source tool for one tester evaluating one web application at a time. Use it to try a QA workflow or to maintain your own tests as the application changes. You can keep several projects and switch between them under **Projects**.
+**Would you release a decision letter that names the policyholder when the registered payee is someone else?** In the fictional [Harbor Fern exercise](harbor-fern-claims-lab.md), a representative files a medical claim for a child and an assessor records the decision. Your user acceptance testing (UAT) task is to check the recipient before the service desk supplies a copy.
+
+[Personal Edition](../README.md#start-from-source) is an open-source tool for one tester evaluating one web application at a time. You can prepare a case from business documents, authorize a browser check and reopen the evidence when a colleague asks about the result. Keep the lab and your own application in separate projects under **Projects**.
 
 ## Current source preview
 
-Choose **Create practice project** for the [meal exercise](../README.md#try-the-meal-expense-exercise) or **Create a project** for [your app](testing-your-own-app.md). Import documents, inspect originals and reopen saved evidence without a model.
+Choose **Create a project** for [Harbor Fern](harbor-fern-claims-lab.md#1-start-both-apps) or [your own app](testing-your-own-app.md). Import documents, inspect originals and reopen saved evidence without a model.
+
+For Harbor Fern, use the policy schedule to identify the registered payee. Confirm the label and name together on the original page. The claims circular and reprint instructions explain why the role matters.
+
+![QA Hub highlights Registered payee and Mara Vale on the same row of the original HF-2048 schedule.](assets/harbor-fern/original-pdf-row.png)
+
+*The policy schedule establishes the expected recipient. The browser must independently read the Payee field on the right claim’s decision letter. [Source and image credits](harbor-fern-claims-lab.md#credits)*
+
+In the [documented run](harbor-fern-claims-lab.md#6-reopen-and-verify-the-evidence), the tester prepared the claim and recorded its decision manually. QA Hub verified the representative’s role and read the existing letter. The review found a different payee. The check covered that field only. A separate check of a claimant’s resubmission history returned **Insufficient evidence**. Leave a question open when the observation cannot establish what happened.
 
 A new design starts with a research question. Research, case generation, independent review and execution use a [configured model](../personal/README.md#model-settings). Check the destination and the data you can share before sending a request.
 
@@ -39,14 +49,12 @@ The [source launcher](source-quickstart.md) requires Node.js 22.13 or newer with
 | --- | --- |
 | macOS | On an existing Apple silicon Mac, a fresh profile downloaded the browser tools and started QA Hub. Headless Chromium saved and reopened a practice draft. QA Hub reopened the evidence after restart. Clean Mac installation and Intel Mac setup remain unverified. |
 | Windows x64 | On Windows Server 2025, a standard user started QA Hub, checked the worker and reopened the original policy after restart. A separate headless browser test saved and retrieved a practice draft. Windows 11 desktop launch and interactive trust prompts remain unverified. Execution of model-generated scripts is disabled on Windows. |
-| Linux | Use the [Docker Compose deployment](../deploy/README.md). On Ubuntu 24.04.5 ARM64, the Compose setup ran the meal exercise and reopened the evidence after restart. The Personal Edition source launcher does not run on Linux. |
+| Linux | Use the [Docker Compose deployment](../deploy/README.md). On Ubuntu 24.04.5 ARM64, the Compose setup saved and reopened a practice draft. QA Hub reopened the evidence after restart. The Personal Edition source launcher does not run on Linux. |
 
-The Mac and Linux exercises used scripted model replies and real browsers. The Windows check ran without a model. These checks cover setup and browser behavior. Model quality depends on the task and provider.
-
-**If a saved draft does not reopen**, keep the issued **Draft ID** and check **Saved drafts** before allowing another write. An expense reference that resembles a second ID can make the lookup ambiguous. In the practice exercise, use a short description with spaces such as “Team meal near the office”.
+The Mac and Linux exercises used scripted model replies and real browsers. The Windows check ran without a model. These platform checks used the [bundled practice site](../personal/README.md#bundled-practice-site-reference). They measure setup and browser behavior. Model quality depends on the task and provider.
 
 ## Evaluate a workflow
 
-Use a rule with a known exception. [Compare two runs](testing-your-own-app.md#read-the-result-and-test-a-change) and see whether another tester can trace the result to the right rule and record. Our [six-task pilot](first-encounter-pilot.md) shows where unfamiliar pages and labels left checks unresolved.
+Choose a rule with a known exception. A companion charge, for example, is excluded from reimbursement in Harbor Fern. Both notices must still list the zero award and its reason. Decide which observations would prove that before running a case. [Compare two runs](testing-your-own-app.md#read-the-result-and-test-a-change) and see whether another tester can trace the result to the right rule and record. Our [six-task pilot](first-encounter-pilot.md) shows where unfamiliar pages and labels left checks unresolved.
 
 For shared acceptance criteria across applications, [see quarslab QA Enterprise and try a policy change](enterprise.md#try-it-with-one-policy-change).

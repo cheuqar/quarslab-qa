@@ -18,7 +18,7 @@ The browser deployment includes a modified [Playwright v1.65.2 seccomp profile](
 
 The example policies and sites use synthetic expense and workshop lending data.
 
-The [Harbor Fern walkthrough](docs/harbor-fern-claims-lab.md) references **cheuqar, Harbor Fern Claims Lab**, Copyright © 2026 cheuqar. The referenced lab application uses the [MIT License](https://github.com/cheuqar/insurance-claims-qa-lab/blob/v0.1.0/LICENSE). The lab’s fictional claims content, including the participant examples, PDF excerpt, and lab content visible in the walkthrough screenshots, uses [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The quarslab QA project captured and cropped the screenshots, highlighted the matching PDF fragments in QA Hub and adapted the participant setup instructions. [Upstream release](https://github.com/cheuqar/insurance-claims-qa-lab/releases/tag/v0.1.0)
+The [Harbor Fern walkthrough](docs/harbor-fern-claims-lab.md), edition guides, comparison and README adapt examples from **cheuqar, Harbor Fern Claims Lab**, Copyright © 2026 cheuqar. The referenced lab application uses the [MIT License](https://github.com/cheuqar/insurance-claims-qa-lab/blob/v0.1.0/LICENSE). The lab’s fictional claims content, including the participant examples, PDF excerpt, and lab content visible in the walkthrough screenshots, uses [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The quarslab QA project captured and cropped the screenshots, highlighted the matching PDF fragments in QA Hub and adapted the participant setup instructions and claims scenarios for user acceptance testing. [Upstream release](https://github.com/cheuqar/insurance-claims-qa-lab/releases/tag/v0.1.0)
 
 ## Dependencies obtained at install or build time
 
