@@ -26,12 +26,25 @@ jobs:
           git -c credential.helper= fetch --no-tags -q --depth=1 "https://github.com/$env:GITHUB_REPOSITORY.git" $env:GITHUB_SHA
           if ((git rev-parse FETCH_HEAD) -ne $env:GITHUB_SHA) { throw 'Wrong source revision' }
           Write-Host "Source commit $env:GITHUB_SHA"
-          git archive --format=tar --output=source.tar FETCH_HEAD
+          git -c core.autocrlf=false archive --format=tar --output=source.tar FETCH_HEAD
 
           $name = 'qa' + [guid]::NewGuid().ToString('N').Substring(0, 10)
           $root = Join-Path $env:SystemDrive "$name-check"
           New-Item -ItemType Directory -Path $root | Out-Null
           tar.exe -xf source.tar -C $root
+          # Check raw bytes before launch, independent of Git's line-ending filters.
+          $files = @(git -c core.quotePath=false ls-tree -r FETCH_HEAD)
+          foreach ($entry in $files) {
+            if ($entry -notmatch '^100(?:644|755) blob ([a-f0-9]{40})\t(.+)$') { throw 'Unexpected source entry' }
+            $expected = $Matches[1]
+            $bytes = [IO.File]::ReadAllBytes((Join-Path $root $Matches[2]))
+            $hash = [Security.Cryptography.IncrementalHash]::CreateHash('SHA1')
+            $hash.AppendData([Text.Encoding]::ASCII.GetBytes("blob $($bytes.Length)`0"))
+            $hash.AppendData($bytes)
+            if ([Convert]::ToHexString($hash.GetHashAndReset()) -ne $expected) { throw 'Source bytes differ from Git' }
+            $hash.Dispose()
+          }
+          Write-Host "Verified $($files.Count) raw Git blobs"
           $random = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
           $secret = ConvertTo-SecureString ("Q!4a" + $random) -AsPlainText -Force
           $user = New-LocalUser -Name $name -Password $secret
