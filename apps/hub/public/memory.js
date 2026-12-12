@@ -252,13 +252,14 @@ const projectMemory = (() => {
     }))];
   }
 
+  const spent = note => note.scope === 'once' && note.uses.some(item => item.version === note.version);
   function available(run, stage) {
     if (run.snapshotId !== run.noteContext?.snapshotId) return [];
     const key = name => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
     return (run.notes ?? []).filter(note => {
       if (note.status !== 'current') return false;
-      if (stage !== 'guidance') return true;
-      if (note.scope === 'once' && note.uses.some(item => item.version === note.version)) return false;
+      if (stage !== 'guidance' && stage !== 'clarification') return true;
+      if (spent(note)) return false;
       return !note.concept || run.guidanceConcepts.filter(value => key(value) === key(note.concept)).length === 1;
     });
   }
@@ -267,12 +268,17 @@ const projectMemory = (() => {
     const host = el('div', { class: 'memory', 'data-note-picker': stage });
     function refresh() {
       const choices = available(run, stage);
-      host.hidden = !choices.length;
-      const legend = stage === 'research' ? 'Notes for this question' : 'Notes for read-only execution';
-      const explanation = stage === 'research' ?
+      const answering = stage === 'clarification';
+      host.hidden = !choices.length && !answering;
+      const legend = answering ? 'Notes for the new case (optional)' : stage === 'research' ? 'Notes for this question' : 'Notes for read-only execution';
+      const explanation = answering ?
+        'Choose notes again for this read-only check. They stay separate from your answer and cannot authorize a site visit.' : stage === 'research' ?
         'Select notes to share as background. Earlier replies that used an omitted note stay out of this request.' :
         'Choose notes for one read-only record or document check. The reviewer sees them separately from the sources that set the expected result.';
       const box = el('fieldset', {}, el('legend', {}, legend), meta(explanation),
+        answering && run.notes.some(note => spent(note) && selected(run, note)) ?
+          meta('A one-time note has already been used. In Project memory, choose Edit or change reuse to approve a new version or remember it for the project.') : null,
+        answering && !choices.length ? meta('No matching notes are available. You can answer without notes or add one in Help QA Hub.') : null,
         choices.map(note => el('div', { class: 'note-choice' },
           checkbox(el('span', {}, caption(note),
             note.concept && note.text !== labelText(note.concept, note.label) ? el('span', { class: 'meta' }, note.text) : null,
@@ -322,8 +328,8 @@ const projectMemory = (() => {
       const observation = execution?.checks?.find(item => item.checkId === check.id);
       if (!execution || outcome?.verdict === 'pass') return [];
       return [el('div', { class: 'check-detail' }, el('strong', {}, check.title),
-        outcome ? meta(verdicts[outcome.verdict] + ' · ' + outcome.reason) : meta('No conclusion for this check.'),
-        observation?.observed ? details('What the browser reported', paragraph(observation.observed)) : null)];
+        outcome ? [meta(verdicts[outcome.verdict]), details('Review rationale', paragraph(outcome.reason))] : meta('No conclusion for this check.'),
+        observation?.observed ? details(observation.status === 'observed' ? 'Provisional browser model observation' : 'Observation unavailable', paragraph(observation.observed)) : null)];
     });
     const questions = run.designQuestions?.length ? run.designQuestions : !run.confirmation ? run.research.at(-1)?.result?.data?.questions : null;
     const answer = $('#answer-request');

@@ -13,6 +13,7 @@ Use these regression scenarios with the [architecture decisions](adr/README.md).
 | A list can shorten “Archive ID” to “Archive”. An approved lookup can also sit below the starting folder. | [Check the full subject and the lookup path](adr/041-record-identifiers-and-lookup-folders.md). Try duplicate labels, a different qualifier, leading zeroes and a similarly named sibling folder. Require the same record on the detail page and keep the save permission separate. |
 | A tester knew which label meant “Assigned bay”. A matching value appeared under another field. | [Keep the hint separate from the answer](adr/042-project-memory.md). Repeat the read after a restart on a different record whose value is wrong. Require the observed label and record. Leave competing fields unresolved. |
 | A note can reach a model without contributing to the result. A later edit can also change what the same note says. | [Inspect the version used](project-memory.md#see-what-happened). Compare the selected version, the request and the measured field. Withdraw the note, reopen the earlier evidence offline and check that the shared report omits private guidance. |
+| Answering a reviewer’s question could lose a useful label or repeat a private note in the next request. | [Answer with and without a note](project-memory.md#answer-a-design-review-question). Check that each selection gets its own case and that a repeated request reopens it. Keep the original question visible, inspect the new design and confirm the site stayed closed. |
 
 ## Earlier regression scenarios
 

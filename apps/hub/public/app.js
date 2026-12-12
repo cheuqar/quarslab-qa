@@ -612,7 +612,8 @@ function renderDesign(project, run, status) {
   const boundary = run.caseGroup;
   const documentObservation = design?.testCase?.documentObservation;
   const needsConfirmation = design?.bindingPlan?.status === 'needs_confirmation';
-  const canAuthorize = project.browserSite.pages.length && status.capabilities.browser === 'configured' && !needsConfirmation;
+  const canAuthorize = !run.active && !run.authorization && !run.execution && !run.guidanceBlockedReason
+    && project.browserSite.pages.length && status.capabilities.browser === 'configured' && modelReady(status) && !needsConfirmation;
   return section('Case design and independent review',
     boundary ? [p('Test value for this case', 'meta'),
       p(`${boundaryLabels[boundary.position]} · ${boundary.field} = ${boundary.value}`, 'message'),
@@ -748,6 +749,21 @@ function renderAuthorization(base, status, run, project) {
   const { pages } = project.browserSite;
   const selection = siteOptions(pages);
   const documentObservation = run.design.result.data.testCase.documentObservation;
+  const purpose = field('Authorized actions and data', 'purpose', { required: '', maxlength: '3000',
+    placeholder: documentObservation || run.guidanceReadOnly ? 'For example, read only the selected record' : 'For example, work only on a new draft created during this run' }, 'textarea');
+  const actions = $('textarea', purpose);
+  const scope = run.confirmation.scope;
+  let copyScope;
+  if (run.guidanceReadOnly && run.revision && scope && scope.length <= actions.maxLength) {
+    copyScope = el('button', { type: 'button', class: 'quiet' }, 'Copy confirmed scope');
+    actions.addEventListener('input', () => { copyScope.hidden = Boolean(actions.value); });
+    copyScope.addEventListener('click', () => {
+      if (actions.value) return;
+      actions.value = scope;
+      copyScope.hidden = true;
+      actions.focus();
+    });
+  }
   const input = selection.querySelector('select');
   const writeScope = p('', 'meta');
   const enableWrites = checkbox('Allow saving test data within the scope above.', 'allowWrites');
@@ -781,8 +797,7 @@ function renderAuthorization(base, status, run, project) {
       selection,
       loginControls,
       field('Target version or build number (optional)', 'targetBuild', { maxlength: '120', placeholder: 'For example, beta-12' }),
-      field('Authorized actions and data', 'purpose', { required: '', maxlength: '3000',
-        placeholder: documentObservation || run.guidanceReadOnly ? 'For example, read only the selected record' : 'For example, work only on a new draft created during this run' }, 'textarea'),
+      purpose, copyScope,
       documentObservation ? p(`Choose the page headed “${documentObservation.heading}”. This case only reads that page.`, 'meta')
         : [el('fieldset', {}, el('legend', {}, 'Allowed browser actions'),
           Object.entries(modelActions).map(([action, label]) => checkbox(label, 'actions', { value: action }))), writeScope, run.guidanceReadOnly ? null : enableWrites],
@@ -841,7 +856,7 @@ function renderObservationView(href) {
   return display;
 }
 
-function renderConsole(base, run, project) {
+function renderConsole(base, run, project, help) {
   const execution = run.execution.result?.data ?? run.execution.progress?.browser;
   const review = run.executionReview?.result?.data;
   const design = run.design.result.data;
@@ -894,23 +909,41 @@ function renderConsole(base, run, project) {
           : item.status === 'running' ? 'Checking the submission reference.'
           : 'This read-only search did not confirm the record. Check the transaction history in the original test workspace or ask the site owner to verify it.', 'message'),
         item.evidenceIds?.length ? list(item.evidenceIds.map(snapshotLink), 'entries') : null))) : null,
-    execution?.terminal !== 'effect_unknown' && !executionBlockers[execution?.diagnostic]
+    execution?.terminal !== 'effect_unknown' && execution?.terminal !== 'complete' && !executionBlockers[execution?.diagnostic]
       && execution?.reason && execution.reason !== run.execution.result?.error?.message ? p(execution.reason, 'message') : null,
     operationError(run.executionReview),
     integrityIssue ? p('Some evidence cannot be verified now. The review shown below is the original saved record.', 'status problem') : null,
     review ? [p(verdicts[review.verdict], 'status' + (review.verdict === 'pass' ? '' : ' problem')), p(review.summary, 'message')] : null,
+    execution?.terminal === 'complete' && execution.reason ?
+      details('Provisional browser model summary', p(execution.reason, 'message')) : null,
     design.testCase.checks.map((check) => {
       const observed = execution?.checks?.find((item) => item.checkId === check.id);
       const reviewed = review?.checks?.find((item) => item.checkId === check.id);
       const evidence = [...new Set([...(observed?.evidenceIds ?? []), ...(reviewed?.evidenceIds ?? []), ...(observed?.blockedBy?.evidenceIds ?? [])])];
+      const verified = reviewed?.evidenceIds?.includes(reviewed.observation?.id)
+        && reviewed.evidenceIds.every(id => run.integrity[id] === 'verified');
+      let guidance;
+      if (help && reviewed?.verdict === 'inconclusive' && !reviewed.observation && !run.authorization.allowWrites
+          && execution?.terminal !== 'effect_unknown' && (design.testCase.readTarget || design.testCase.documentObservation)) {
+        const open = el('button', { type: 'button', class: 'quiet' }, 'Open Help QA Hub');
+        open.addEventListener('click', () => {
+          help.open = true;
+          $('summary', help).focus();
+          help.scrollIntoView({ block: 'start' });
+        });
+        guidance = [p('The review could not verify this field. Check the saved page, the record and the visible label. Share a clue only if the evidence supports it.'), open];
+      }
       return el('article', { class: 'check-detail' },
         el('h3', {}, check.title),
         p(`${check.id} · ${check.stepId}`, 'meta'),
         p('Expected result', 'meta'), p(check.expected, 'message'),
-        p('Tester observation', 'meta'), p(observed?.observed || 'There is no observation for this check yet.', 'message'),
+        reviewed ? el('strong', {}, `Independent review · ${verdicts[reviewed.verdict]}`) : null,
+        reviewed?.observation?.quote ? [p(verified ? 'Verified evidence excerpt' : 'Saved evidence excerpt', 'meta'), p(reviewed.observation.quote, 'message')] : null,
         observed?.blockedBy ? p(executionBlockers[observed.blockedBy.code] ?? executionBlockers.observation_unavailable, 'message') : null,
-        reviewed ? [p(`Independent review · ${verdicts[reviewed.verdict]}`, 'meta'), p(reviewed.reason, 'message')] : null,
-        reviewed?.observation?.quote ? [p('Evidence excerpt', 'meta'), p(reviewed.observation.quote, 'message')] : null,
+        guidance,
+        reviewed ? details('Review rationale', p(reviewed.reason, 'message')) : null,
+        observed?.observed ? details(observed.status === 'observed' ? 'Provisional browser model observation' : 'Observation unavailable', p(observed.observed, 'message'))
+          : p('There is no observation for this check yet.', 'meta'),
         evidence.length ? list(evidence.map(snapshotLink), 'entries') : null,
         citations(run.projectId, run.snapshotId, run.confirmation.sources, check.citations));
     }),
@@ -1034,13 +1067,19 @@ function repairDesign(project, status, run, base) {
   const questions = run.designQuestions ?? [];
   const operation = run.designReview ?? run.design ?? run.boundaryDesign;
   if (questions.length && !run.rerun) {
+    const notes = run.canClarifyWithNotes === true && !run.caseGroup && !run.boundaryDesign;
     return section('Answer requested details', form('Save answer and generate cases', [
       list(questions),
       p('This creates a new case version with the same confirmed scope, original sources and business decisions.', 'meta'),
+      run.answerNeedsContext ? p('Describe the change in your own words. The designer receives your answer and the saved scope. The original review wording stays here to keep notes separate.', 'meta') : null,
       field('Your answer', 'change', { id: 'answer-request', required: '', maxlength: '3000' }, 'textarea'),
-      modelAgreement(status, 'I confirm the saved scope and authorize sending my answer and these sources for design and review.', 'confirm'),
+      notes ? projectMemory.picker(run, 'clarification') : null,
+      modelAgreement(status, notes ? 'I confirm the saved scope and authorize sending my answer, any selected notes and these sources for design and review.'
+        : 'I confirm the saved scope and authorize sending my answer and these sources for design and review.', 'confirm'),
     ], async (fields) => {
+      const noteRefs = notes ? projectMemory.refs(fields) : [];
       const successor = await api(`${base}/revisions`, { kind: 'clarification', attempt: operation.id ?? operation.startedAt, change: fields.get('change'),
+        ...(noteRefs.length ? { noteRefs } : {}),
         confirm: fields.has('confirm'), ...modelApproval(status, fields.has('confirm')),
       });
       location.hash = runHref(project, successor.id);
@@ -1066,6 +1105,7 @@ function renderRun(project, status, run) {
   const latestAnswer = run.research.findLast(turn => turn.result?.status === 'ok');
   const complete = latestAnswer?.sources.length ? latestAnswer : null;
   const mayUseModel = modelReady(status);
+  const help = projectMemory.help(project, status, run);
   const stageText = {
     research: 'Reading sources and preparing the research response.',
     boundaryDesign: 'Checking the threshold, exceptions and test values for three cases.',
@@ -1099,7 +1139,7 @@ function renderRun(project, status, run) {
         feedback('Stop requested. Wait for the current action result.');
       }, true)) : null,
     projectMemory.impact(project, run),
-    projectMemory.help(project, status, run),
+    help,
     !run.revision && !run.caseGroup ? section('Research conversation', run.research.map((turn) => renderTurn(project, run, turn)),
       mayUseModel && !run.active && !run.confirmation ? researchControls(project, status, run, pinned, base, recent, latestAnswer) : null) : null,
     complete || run.decisionOptions?.length ? decisionNotes(project, run, complete) : null,
@@ -1138,7 +1178,8 @@ function renderRun(project, status, run) {
       })) : null,
     run.boundaryDesign ? boundaryStudy(project, run) : run.confirmation ? renderDesign(project, run, status) : null,
     run.guidanceBlockedReason && !run.execution ? p(run.guidanceBlockedReason, 'status problem') : null,
-    mayUseModel && !run.active && run.confirmation && !run.guidanceBlockedReason ? repairDesign(project, status, run, base) : null,
+    mayUseModel && !run.active && run.confirmation && (!run.guidanceBlockedReason || run.canClarifyWithNotes)
+      ? repairDesign(project, status, run, base) : null,
     mayUseModel && !run.active && run.design?.result && !run.rerun ?
       section('Revise case',
         reviseOneStep(project, status, run, base),
@@ -1160,7 +1201,7 @@ function renderRun(project, status, run) {
     !run.active && !run.execution && !run.guidanceBlockedReason && run.designReview?.result?.data?.verdict === 'proceed'
       && !run.confirmation?.decisions?.some((decision) => run.decisionOptions?.find(({ id }) => id === decision.id)?.retraction) ?
       renderAuthorization(base, status, run, project) : null,
-    run.execution ? renderConsole(base, run, project) : null,
+    run.execution ? renderConsole(base, run, project, help) : null,
     renderUsage(run),
   );
   projectMemory.designMode(main);

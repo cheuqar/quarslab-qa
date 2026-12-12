@@ -8,7 +8,7 @@ import { designExport } from './design-export.mjs';
 import { digest, documentAdmission, readAdmission, StageError } from '../../engine/contracts.mjs';
 import { addDecisionSources, caseLineage, caseResearchSources, decisionInputs, decisionOptions, makeDecision,
   selectedDecisions, sourceKey, studyId, unknownEffect } from './cases.mjs';
-import { checkGuidance, guidanceConcepts, guidanceRefs, noteRefs, selectedNotes, testerInputs } from './notes.mjs';
+import { checkGuidance, guidanceConcepts, guidanceRefs, noteRefs, noteSelectionKey, selectedNotes, testerInputs } from './notes.mjs';
 import { RequestError, requiredText } from './errors.mjs';
 
 export { RequestError, requiredText } from './errors.mjs';
@@ -23,6 +23,13 @@ export function designClarificationQuestions(run) {
       ? (review.findings ?? []).filter(finding => finding.severity === 'blocking').map(({ issue }) => issue) : []),
   ];
 }
+
+function reviewedQuestion(run) {
+  return ['revise', 'blocked'].includes(run.designReview?.result?.data?.verdict) &&
+    designClarificationQuestions(run).length > 0;
+}
+
+const answerNeedsContext = run => reviewedQuestion(run) && guidanceRefs(run).length > 0;
 
 const timestamp = () => new Date().toISOString();
 const confirmationDigest = ({ snapshotId, confirmation }) => digest({ snapshotId, confirmation });
@@ -375,19 +382,25 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
     }
   }
 
-  function checkGuidanceParent(project, parent) {
+  function checkGuidanceParent(project, parent, { clarification = false } = {}) {
     assertIdle(parent);
     if (parent.rerun) throw new RequestError(409, 'Open a reviewed case outside the rerun list.');
     if (parent.snapshotId !== project.snapshots.at(-1)?.id) {
       throw new RequestError(409, 'Use current research to confirm the changed business sources first.');
     }
-    if (parent.designReview?.result?.data?.verdict !== 'proceed') {
+    if (clarification) {
+      if (!reviewedQuestion(parent) || parent.execution || parent.authorization || parent.executionReview ||
+          parent.caseGroup || parent.caseIds?.length || parent.design.result.data?.boundary) {
+        throw new RequestError(409, 'Choose a single unexecuted read-only case with an open design review question.');
+      }
+    } else if (parent.designReview?.result?.data?.verdict !== 'proceed') {
       throw new RequestError(409, 'Resolve the open questions and complete the independent design review first.');
     }
     checkedReview(parent);
     confirmedDecisions(parent);
     const { testCase, approvedDocumentIdentity } = parent.design.result.data;
-    if (!guidanceConcepts(testCase).length || testCase.sameRecordLookup) {
+    if (!guidanceConcepts(testCase).length || testCase.sameRecordLookup ||
+        testCase.checks.some(check => check.evidenceScope !== 'browser_observation')) {
       throw new RequestError(409, 'Guided attempts are available for read-only record and document checks.');
     }
     if (approvedDocumentIdentity && approvedDocumentIdentity.revision !== store.browserSite(project.id)?.revision) {
@@ -404,9 +417,10 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
     let guidanceReason = null;
     let guidanceBlockedReason = null;
     const refs = guidanceRefs(run);
+    const clarification = reviewedQuestion(run);
     if (run.confirmation) {
       try {
-        checkGuidanceParent(project, run);
+        checkGuidanceParent(project, run, { clarification });
         if (Object.values(sourceIntegrity).some(value => ['missing', 'mismatch', 'outdated'].includes(value))) {
           guidanceReason = 'Check the saved originals and reading copies before starting another attempt.';
         }
@@ -424,7 +438,9 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
         guidanceBlockedReason = error.message;
       }
     }
-    return { canStartGuidance: Boolean(run.confirmation && !guidanceReason), guidanceReason,
+    const eligible = Boolean(run.confirmation && !guidanceReason);
+    return { canStartGuidance: eligible && !clarification, canClarifyWithNotes: eligible && clarification,
+      answerNeedsContext: answerNeedsContext(run), guidanceReason,
       guidanceConcepts: guidanceConcepts(plan), guidanceReadOnly: refs.length > 0, guidanceBlockedReason };
   }
 
@@ -870,7 +886,9 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
       }
       confirmedDecisions(parent);
       if (body.kind === 'guidance') return guidedRevision(project, parent, body);
-      if (body.noteRefs !== undefined && (!Array.isArray(body.noteRefs) || body.noteRefs.length)) {
+      const selection = noteSelectionKey(body.noteRefs);
+      const withNotes = Boolean(body.noteRefs?.length);
+      if (withNotes && body.kind !== 'clarification') {
         throw new RequestError(400, 'Use the guided attempt action to select notes for a reviewed case.');
       }
       const modelConsent = modelSettings?.authorize(body);
@@ -888,6 +906,13 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
       if (clarificationOnly && body.attempt !== (basis.id ?? basis.startedAt)) {
         throw new RequestError(409, 'These design questions have changed. Reopen the case to read the latest result.');
       }
+      if (withNotes) {
+        if (body.allowModel !== true || ['allowWrites', 'authorization', 'expected', 'coverage', 'instruction', 'stepId']
+          .some(key => Object.hasOwn(body, key))) {
+          throw new RequestError(400, 'Confirm only the answer, the selected notes and permission for design and review.');
+        }
+        checkGuidanceParent(project, parent, { clarification: true });
+      }
       const change = requiredText(body.change, clarificationOnly ? 'Your answer' : 'What should change and why', 3000);
       const scope = stepOnly || clarificationOnly ? parent.confirmation.scope : requiredText(body.scope, 'Revised business scope', 5000);
       const revision = { parentRunId: parent.id, scope, change };
@@ -901,17 +926,28 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
         revision.priorDesignDigest = prior.digest;
       } else if (body.kind) {
         revision.kind = body.kind;
+        if (clarificationOnly) revision.attempt = body.attempt;
       }
       const existing = store.runs(project.id).find((run) => run.revision?.parentRunId === parent.id
         && run.revision.scope === scope && run.revision.change === change && run.revision.kind === revision.kind
-        && run.revision.stepId === revision.stepId && run.revision.instruction === revision.instruction);
+        && run.revision.stepId === revision.stepId && run.revision.instruction === revision.instruction
+        && (!clarificationOnly || (!run.revision.attempt || run.revision.attempt === revision.attempt)
+          && noteSelectionKey(guidanceRefs(run)) === selection));
+      // An identical retry can reopen the original child, including a one-run
+      // selection. A different answer or selection must claim its own versions.
+      const run = existing ?? newRun(project, parent.snapshotId, revision);
+      const notes = selectedNotes(store, run, body.noteRefs);
+      if (withNotes) checkGuidance(prior.testCase, notes);
       if (existing) return existing;
 
-      const run = newRun(project, parent.snapshotId, revision);
       run.confirmation = { ...parent.confirmation, scope, confirmedAt: timestamp() };
       delete run.confirmation.noteRefs;
       if (clarificationOnly) {
-        run.confirmation.clarifications = [...(parent.confirmation.clarifications ?? []), { questions, answer: change }];
+        if (withNotes) run.confirmation.noteRefs = noteRefs(notes);
+        // A reviewer may quote a private note in a blocking question. The
+        // original stays on the parent. Only the tester can restate it.
+        const prompts = answerNeedsContext(parent) ? ['Clarify the prior design review under the confirmed scope.'] : questions;
+        run.confirmation.clarifications = [...(parent.confirmation.clarifications ?? []), { questions: prompts, answer: change }];
         run.research = parent.research.map(turn => ({ ...turn, inherited: true }));
       }
       run.decisionStudyId = studyId(parent);

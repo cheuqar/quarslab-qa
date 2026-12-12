@@ -41,7 +41,7 @@ function reply(role, input) {
   if (role === 'plan') return { steps: [{ id: 'P1', instruction: 'Check {{data:Shipment ID}}.' }],
     checkSteps: [{ stepId: 'P1', checkId: 'C1' }] };
   if (role === 'design-review') return { verdict: 'proceed', findings: [], summary: 'The scope and the dispatch schedule agree.' };
-  if (role === 'browser-execution') return { done: true, checks: [
+  if (role === 'browser-execution') return { done: true, reason: 'The shipment appears to meet expectations.', checks: [
     { checkId: 'C1', status: 'observed', observed: input.current.text, evidenceIds: [input.current.id] }] };
   if (role === 'execution-review') {
     const observation = input.reviewData.readBindings[0];
@@ -55,7 +55,7 @@ function reply(role, input) {
   assert.fail('Unexpected model role ' + role);
 }
 
-async function fixture(t, retain = false) {
+async function fixture(t, retain = false, requestDetails = false) {
   const { chromium } = createRequire(import.meta.url)(process.env.QA_P3_PLAYWRIGHT);
   if (retain && out) await mkdir(out, { recursive: true, mode: 0o700 });
   const directory = await mkdtemp(join(retain && out ? out : tmpdir(), 'qa-notes-ui-'));
@@ -63,6 +63,7 @@ async function fixture(t, retain = false) {
   const chromiumBrowser = await chromium.launch({ executablePath: process.env.QA_P3_CHROME || undefined });
   t.after(() => chromiumBrowser.close());
   const requests = [];
+  let reviews = 0;
   const traffic = [];
   const dispatch = createServer((req, res) => {
     traffic.push(req.method + ' ' + req.url);
@@ -78,7 +79,11 @@ async function fixture(t, retain = false) {
   const model = { async complete({ role, messages, sessionId }) {
     const input = JSON.parse(messages[1].content);
     requests.push({ role, input });
-    return { text: JSON.stringify(reply(role, input)), receipt: { role, sessionId, provider: 'offline-dispatch-fixture', status: 'ok' } };
+    const result = requestDetails && role === 'design-review' && ++reviews === 2 ? {
+      verdict: 'revise', summary: 'Clarify the record check.',
+      findings: [{ checkId: 'C1', severity: 'blocking', issue: 'How will the tester identify the shipment before reading Dispatch point?' }],
+    } : reply(role, input);
+    return { text: JSON.stringify(result), receipt: { role, sessionId, provider: 'offline-dispatch-fixture', status: 'ok' } };
   } };
   const browser = { async open(options) {
     const session = new BrowserSession({ ...options, browser: chromiumBrowser, directory: join(options.artifactDir, 'browser'),
@@ -162,7 +167,8 @@ test('a tester supplies a label, checks the proof, transfers it after restart an
   async function execute(id, verdict) {
     const run = 'Authorize and run';
     if (id === 'FX-17') await form(run).locator('select[name=url]').selectOption(target + '/second');
-    await field('Authorized actions and data').fill('Read only the assigned bay for shipment ' + id + '.');
+    const purpose = field('Authorized actions and data');
+    if (!await purpose.inputValue()) await purpose.fill('Read only the assigned bay for shipment ' + id + '.');
     await agree(run);
     await agree(run, 'allowModel');
     await button(run).click();
@@ -181,11 +187,30 @@ test('a tester supplies a label, checks the proof, transfers it after restart an
   await text('Site permissions updated for this project.').waitFor();
   const project = page.url();
   const original = await design('FX-16');
+  await text('Ready to run').waitFor();
+  assert.equal(await button('Copy confirmed scope').count(), 0);
   assert.deepEqual(traffic, []);
   await execute('FX-16', 'Insufficient evidence');
   assert.deepEqual(traffic, ['GET /first']);
   const initialCalls = requests.length;
-  await text('Help QA Hub').click();
+  await text('Design reviewed').waitFor();
+  assert.equal(await text('Ready to run').count(), 0);
+  await text('Independent review · Insufficient evidence').waitFor();
+  assert.equal(await text('Verified evidence excerpt').count(), 0);
+  const summary = text('The shipment appears to meet expectations.');
+  assert.equal(await summary.isVisible(), false);
+  await text('Provisional browser model summary').click();
+  await summary.waitFor();
+  await text('Provisional browser model summary').click();
+  await mark('19-ruling-first', text('Run Console'));
+  const raw = requests.find(item => item.role === 'browser-execution').input.current.text;
+  assert.equal(await text(raw).isVisible(), false);
+  await text('Provisional browser model observation').click();
+  await text(raw).waitFor();
+  await text('Review rationale').click();
+  await text('Which page field gives the assigned bay?').waitFor();
+  await mark('16-unresolved-check', text('Run Console'));
+  await button('Open Help QA Hub').click();
   await panel.getByText('Check the fields on the saved page').click();
   await panel.getByText('West', { exact: true }).waitFor();
   await field('Label on the page').selectOption('Dispatch point');
@@ -211,7 +236,22 @@ test('a tester supplies a label, checks the proof, transfers it after restart an
   assert.deepEqual(requests.slice(initialCalls).map(item => item.role), ['design-review']);
   assert.deepEqual(traffic, ['GET /first']);
   assert.equal(await page.locator('input[name=allowWrites]').count(), 0);
+  const copy = button('Copy confirmed scope');
+  const purpose = field('Authorized actions and data');
+  assert.equal(await purpose.inputValue(), '');
+  await purpose.fill('My own instructions.');
+  assert.equal(await copy.count(), 0);
+  await purpose.clear();
+  await mark('17-guided-scope', text('Controlled execution'));
+  await copy.click();
+  assert.equal(await purpose.inputValue(), 'Check the assigned bay on shipment FX-16.');
+  assert.equal(await form('Authorize and run').locator('input:checked').count(), 0);
+  assert.deepEqual(requests.slice(initialCalls).map(item => item.role), ['design-review']);
+  assert.deepEqual(traffic, ['GET /first']);
   await execute('FX-16', 'Met expectations');
+  await text('Design reviewed').waitFor();
+  await text('Verified evidence excerpt').waitFor();
+  assert.equal(await button('Open Help QA Hub').count(), 0);
   await text('What shaped this result?').click();
   await text('Field used in the review').waitFor();
   await mark('04-used-field', text('What shaped this result?'));
@@ -386,6 +426,130 @@ test('personal notes stay local until selected, are isolated and need confirmati
   await text('Save the first note here or use Help QA Hub in a run.').waitFor();
   assert.equal(await text(note).count(), 0);
   assert.equal(requests.length, 1);
+  assert.deepEqual(traffic, []);
+  assert.deepEqual(errors, []);
+});
+
+test('a clarification can reselect a project note separately from the answer and never reuses a spent note', option, async t => {
+  const { chromiumBrowser, origin, target, requests, traffic } = await fixture(t, false, true);
+  const page = await chromiumBrowser.newPage({ viewport: { width: 390, height: 844 } });
+  const errors = [];
+  const answers = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('request', request => {
+    if (request.method() === 'POST' && request.url().endsWith('/revisions')) {
+      const body = request.postDataJSON();
+      if (body.kind === 'clarification') answers.push(body);
+    }
+  });
+  const button = name => page.getByRole('button', { name, exact: true });
+  const text = name => page.getByText(name, { exact: true });
+  const field = name => page.getByLabel(name, { exact: true });
+  const form = name => page.locator('form').filter({ has: button(name) });
+  const confirm = name => form(name).locator('input[name=confirm]');
+  const review = 'Review a linked case';
+  const save = 'Save answer and generate cases';
+  const authorize = 'Authorize and run';
+  await page.goto(origin);
+  await field('Operator password').fill(password);
+  await button('Sign in').click();
+  await field('Project name').fill(projectName);
+  await button('Create a project').click();
+  await field('Local knowledge documents').setInputFiles({ name: 'Schedule.md', mimeType: 'text/markdown', buffer: Buffer.from(policy) });
+  await button('Import documents').click();
+  await text('Documents imported and knowledge version created.').waitFor();
+  await field('Test start page URL').fill(target + '/first');
+  await confirm('Confirm and save site permissions').check();
+  await button('Confirm and save site permissions').click();
+  await text('Site permissions updated for this project.').waitFor();
+  await button('Start new research').click();
+  await field('Business question').fill('Which bay is assigned to shipment FX-16?');
+  await form('Research question').locator('input[name=allowModel]').check();
+  await button('Research question').click();
+  const scope = 'Check the assigned bay on shipment FX-16.';
+  await field('Scope to verify').fill(scope);
+  await form('Confirm and generate cases').locator('input[name=sources]').check();
+  await confirm('Confirm and generate cases').check();
+  await button('Confirm and generate cases').click();
+  await button(authorize).waitFor();
+  await text('Help QA Hub').click();
+  await field('Label on the page').fill('Dispatch point');
+  await field('Where can I use it?').selectOption('project');
+  await button('Preview note').click();
+  await button('Approve note').click();
+  await text('Add a note').click();
+  await field('What would help?').selectOption('background');
+  await field('What should QA Hub know?').fill('Read the current shipment.');
+  await button('Preview note').click();
+  await button('Approve note').click();
+  await form(review).getByRole('checkbox', { name: /Read the current shipment/ }).check();
+  await form(review).getByRole('checkbox', { name: /Dispatch point/ }).check();
+  await confirm(review).check();
+  await button(review).click();
+  await button(save).waitFor();
+  const parent = page.url();
+  const answer = 'Read the shipment ID on the selected record before checking its assigned bay.';
+  await form(save).getByText(/Describe the change in your own words/).waitFor();
+  await form(save).getByText(/A one-time note has already been used/).waitFor();
+  const choice = form(save).getByRole('checkbox', { name: /Dispatch point/ });
+  assert.equal(await form(save).locator('input[name=noteRefs]').count(), 1);
+  assert.equal(await choice.isChecked(), false);
+  const selected = JSON.parse(await choice.inputValue());
+  await field('Your answer').fill(answer);
+  await confirm(save).check();
+  await choice.check();
+  assert.equal(await confirm(save).isChecked(), false);
+  assert.equal(await field('Your answer').inputValue(), answer);
+  await text('Answer requested details').evaluate(item => item.scrollIntoView({ block: 'start' }));
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+  if (out) await page.screenshot({ path: join(out, '18-clarification.png') });
+  await confirm(save).check();
+  const earlier = requests.length;
+  await button(save).click();
+  await button(authorize).waitFor();
+  const chosen = page.url();
+  assert.deepEqual(answers[0].noteRefs, [selected]);
+  assert.equal(answers[0].change, answer);
+  assert.equal('scope' in answers[0], false);
+  assert.ok(requests.slice(earlier).every(({ role, input }) => role === 'design-review' || !JSON.stringify(input).includes('Dispatch point')));
+  await form(authorize).getByText(/Dispatch point/).waitFor();
+  assert.equal(await form(authorize).locator('input[name=allowWrites]').count(), 0);
+  await button('Copy confirmed scope').click();
+  assert.equal(await field('Authorized actions and data').inputValue(), scope);
+  assert.equal(await form(authorize).locator('input:checked').count(), 0);
+  assert.deepEqual(traffic, []);
+  await page.goto(parent);
+  await field('Your answer').fill(answer);
+  assert.equal(await choice.isChecked(), false);
+  await confirm(save).check();
+  await button(save).click();
+  await button(authorize).waitFor();
+  assert.equal('noteRefs' in answers[1], false);
+  assert.notEqual(page.url(), chosen);
+  assert.equal(await form(authorize).getByText(/Dispatch point/).count(), 0);
+  await page.goto(parent);
+  await button(save).waitFor();
+  await page.getByRole('link', { name: 'Project memory', exact: true }).click();
+  await field('Search notes').fill('Read the current shipment.');
+  await text('Edit or change reuse').click();
+  const record = page.locator('article');
+  await record.getByLabel('Where can I use it?', { exact: true }).selectOption('project');
+  await record.getByRole('button', { name: 'Preview note' }).click();
+  await button('Approve new version').click();
+  await text('Version history (2)').waitFor();
+  await page.getByRole('link', { name: 'Back to run' }).click();
+  const updated = form(save).getByRole('checkbox', { name: /Read the current shipment/ });
+  assert.equal(await updated.isChecked(), false);
+  assert.equal(await button(authorize).count(), 0);
+  await field('Your answer').fill(answer);
+  await updated.check();
+  await confirm(save).check();
+  await button(save).click();
+  await button(authorize).waitFor();
+  assert.equal(answers[2].noteRefs.length, 1);
+  assert.equal(answers[2].noteRefs[0].version, 2);
+  await form(authorize).getByText('Read the current shipment.').waitFor();
+  assert.equal(await form(authorize).getByText(/Dispatch point/).count(), 0);
   assert.deepEqual(traffic, []);
   assert.deepEqual(errors, []);
 });

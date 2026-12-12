@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { comparableFieldName, digest } from '../../engine/contracts.mjs';
+import { comparableFieldName, digest, StageError } from '../../engine/contracts.mjs';
+import { checkNoteFields } from '../../engine/tester-notes.mjs';
 import { testerNoteMarker } from '../../knowledge/index.mjs';
 import { RequestError, requiredText } from './errors.mjs';
 
@@ -38,11 +39,11 @@ export function checkGuidance(plan, notes) {
   if ((!plan?.readTarget && !plan?.documentObservation) || plan.sameRecordLookup) {
     throw conflict('Tester notes for execution need a read-only record or document check. Start a separate case for any changes.');
   }
-  const concepts = guidanceConcepts(plan).map(comparableFieldName);
-  for (const note of notes) {
-    if (note.concept && concepts.filter(value => value === comparableFieldName(note.concept)).length !== 1) {
-      throw conflict('A note must name one business field in this case. Review the field names and choose a matching note.');
-    }
+  try {
+    checkNoteFields(plan, notes);
+  } catch (error) {
+    if (!(error instanceof StageError)) throw error;
+    throw conflict(error.message);
   }
 }
 
@@ -85,13 +86,22 @@ function usedBy(run, ref) {
     run.research.some(turn => !turn.inherited && turn.noteRefs?.some(value => sameRef(value, ref)));
 }
 
-// Selection and the workflow's persisted claim are synchronous under the
-// store's single-instance lock. Never accept caller-supplied prose as a pin.
-export function selectedNotes(store, run, refs = []) {
+function validateRefs(refs) {
   if (!Array.isArray(refs) || refs.some(ref => !ref || typeof ref.id !== 'string' || !Number.isSafeInteger(ref.version)) ||
       new Set(refs.map(ref => ref.id)).size !== refs.length) {
     throw new RequestError(400, 'Select distinct saved tester note versions.');
   }
+}
+
+export function noteSelectionKey(refs = []) {
+  validateRefs(refs);
+  return JSON.stringify(refs.map(({ id, version }) => [id, version]).sort(([a], [b]) => a.localeCompare(b)));
+}
+
+// Selection and the workflow's persisted claim are synchronous under the
+// store's single-instance lock. Never accept caller-supplied prose as a pin.
+export function selectedNotes(store, run, refs = []) {
+  validateRefs(refs);
   if (!refs.length) return [];
   const project = store.project(run.projectId);
   const context = noteContext(store, project);

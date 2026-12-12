@@ -40,6 +40,13 @@ export function checkedNotes(context, { research = false, execution = false } = 
         && context.execution.terminal !== 'effect_unknown'),
     'Execution and review require the same independently reviewed guidance and read-only permission.');
   }
+  checkNoteFields(plan, notes);
+  return notes;
+}
+
+// The Hub can reject an incompatible choice against an existing case before
+// authoring starts. The engine still checks the freshly generated plan.
+export function checkNoteFields(plan, notes) {
   const fields = plan.readTarget ? plan.checks.map(({ concept, fieldRole }) => ({ concept, fieldRole }))
     : plan.documentObservation.outcomes.map(({ label }) => ({ concept: label }));
   const subjects = plan.readTarget?.subjects ?? plan.testData.map(data => data.name);
@@ -56,5 +63,4 @@ export function checkedNotes(context, { research = false, execution = false } = 
       && !fields.some(field => !named(field.concept) && (matches(field.concept) || matches(field.fieldRole))),
     'A tester note must identify a single measured field without replacing an identifier or another check.');
   }
-  return notes;
 }

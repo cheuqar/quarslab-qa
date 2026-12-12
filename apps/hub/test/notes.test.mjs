@@ -45,11 +45,13 @@ async function workspace(t) {
         title: 'Booking allocation', preconditions: [], testData: [{ name: 'Booking', value: input.task.scope.split(' ').at(-1) }],
         checks: [{ id: 'C1', title: 'Assigned room', concept: mapping.concept, expected: appointment,
           evidenceScope: 'browser_observation', ruleRefs: [input.sourceKnowledge.rules[0].ref] }],
-        evidenceRoute: 'existing_record', readTarget: { subjects: ['Booking'] },
+        ...(model.document ? { documentObservation: { heading: 'Booking confirmation',
+          outcomes: [{ checkId: 'C1', label: mapping.concept }] } } :
+          { evidenceRoute: 'existing_record', readTarget: { subjects: ['Booking'] } }),
       }),
       plan: () => ({ steps: [{ id: 'S1', instruction: 'Open {{data:Booking}} and check its assigned room.' }],
         checkSteps: [{ checkId: 'C1', stepId: 'S1' }] }),
-      'design-review': () => ({ verdict: 'proceed', findings: [], summary: 'Check the confirmed booking.' }),
+      'design-review': () => model.review ?? { verdict: 'proceed', findings: [], summary: 'Check the confirmed booking.' },
     }[role]();
     return { text: JSON.stringify(answer), receipt: { role, provider: 'offline-fixture' } };
   } };
@@ -139,7 +141,7 @@ async function workspace(t) {
     const run = await research();
     await api(path(run.id) + '/design', { ...approvals, turnId: run.research[0].id,
       sourceIds: ['S1'], scope: 'Inspect the assigned room for booking ' + record,
-      designMode: 'requirements', noteRefs: refs(...notes) }, 202);
+      designMode: model.document ? 'registered' : 'requirements', noteRefs: refs(...notes) }, 202);
     const saved = await idle(run.id);
     assert.equal(saved.designReview?.result?.data?.verdict, 'proceed',
       JSON.stringify(saved.designReview?.result?.error ?? saved.design?.result?.error));
@@ -154,7 +156,7 @@ async function workspace(t) {
   async function child(parent, ...notes) {
     const { id } = await api(path(parent.id) + '/revisions', guided(parent, ...notes), 201);
     const saved = await idle(id);
-    assert.equal(saved.designReview.result.data?.verdict, 'proceed', JSON.stringify(saved.designReview.result.error));
+    assert.equal(saved.designReview.result.data?.verdict, model.review?.verdict ?? 'proceed', JSON.stringify(saved.designReview.result.error));
     return saved;
   }
   return { api, request, base, project, path, notePath, context, save, revise, idle, restart, model,
@@ -432,4 +434,173 @@ test('an ordinary step revision or frozen batch never discloses a previously sel
   assert.equal(fresh.design.result.data.businessDigest, original.design.result.data.businessDigest);
   await execute(fresh);
   assert.equal(executions[0].testerNotes, undefined);
+});
+
+const answer = 'Rely on the confirmed booking and read only the assigned room.';
+const clarification = (run, ...notes) => ({ kind: 'clarification', attempt: run.designReview.id, change: answer,
+  ...approvals, ...(notes.length ? { noteRefs: refs(...notes) } : {}) });
+
+async function needsAnswer(lab, { scope = 'project', document = false } = {}) {
+  const { api, base, model, design, save, child } = lab;
+  await api(base + '/site', { url: target });
+  model.document = document;
+  const first = await design();
+  assert.equal(first.canClarifyWithNotes, false);
+  const note = await save({ scope, runId: first.id });
+  model.review = { verdict: 'revise', summary: 'Clarify the observation step.',
+    findings: [{ stepId: 'S1', severity: 'blocking', issue: 'Is the confirmation enough when reading ' + mapping.label + '?' }] };
+  const second = await child(first, note);
+  delete model.review;
+  assert.equal(second.canStartGuidance, false);
+  assert.equal(second.canClarifyWithNotes, true);
+  assert.equal(second.answerNeedsContext, true);
+  assert.deepEqual(second.guidanceConcepts, [mapping.concept]);
+  assert.ok(second.designQuestions[0].includes(mapping.label));
+  return { first, second, note, route: lab.path(second.id) + '/revisions' };
+}
+
+test('an answer can explicitly reselect a hint without handing it to the authors or duplicating spend', async t => {
+  const lab = await workspace(t);
+  const { api, idle, calls, path, save, revise, restart, execute, executions } = lab;
+  const { second, note, route } = await needsAnswer(lab);
+  const count = calls.length;
+  const plain = await idle((await api(route, clarification(second), 201)).id);
+  assert.equal(plain.guidanceReadOnly, false);
+  assert.deepEqual(plain.noteUses, []);
+  assert.ok(calls.slice(count).every(call => !JSON.stringify(call).includes(mapping.label)));
+  // Simulate an already-saved answer from before optional selection was supported.
+  await restart(store => {
+    const legacy = store.run(plain.projectId, plain.id);
+    delete legacy.revision.attempt;
+    store.replaceRun(legacy);
+  });
+  const prior = calls.length;
+  assert.equal((await api(route, clarification(second), 201)).id, plain.id);
+  assert.equal(calls.length, prior);
+  const [a, b] = await Promise.all([api(route, clarification(second, note), 201),
+    api(route, clarification(second, note), 201)]);
+  assert.equal(a.id, b.id);
+  assert.notEqual(a.id, plain.id);
+  const third = await idle(a.id);
+  assert.equal(third.revision.parentRunId, second.id);
+  assert.equal(third.guidanceReadOnly, true);
+  assert.equal(third.designReview.result.data.verdict, 'proceed');
+  assert.equal(third.execution, null);
+  assert.equal(third.authorization, null);
+  assert.equal(third.confirmation.scope, second.confirmation.scope);
+  assert.deepEqual(third.confirmation.sources, second.confirmation.sources);
+  assert.equal(third.confirmation.clarifications.at(-1).answer, answer);
+  assert.equal(third.design.result.data.businessDigest, second.design.result.data.businessDigest);
+  assert.deepEqual(third.design.result.data.testCase.checks, second.design.result.data.testCase.checks);
+  assert.equal(third.noteUses[0].digest, note.digest);
+  const round = calls.slice(prior);
+  assert.deepEqual(round.map(row => row.role), ['source-knowledge', 'scenario', 'case-data', 'plan', 'design-review']);
+  for (const call of round.slice(0, -1)) {
+    for (const value of [mapping.text, mapping.label, note.id, note.digest]) {
+      assert.ok(!JSON.stringify(call).includes(value), 'A private hint reached ' + call.role);
+    }
+  }
+  assert.equal(round.at(-1).input.testerNotes[0].label, mapping.label);
+  assert.equal((await api(path(second.id))).designQuestions[0], second.designQuestions[0]);
+  assert.equal(executions.length, 0);
+  await execute(third, { allowWrites: true }, 409);
+  const run = await execute(third);
+  assert.equal(run.noteUses.at(-1).evidenceId, 'room');
+  assert.equal(executions[0].testerNotes[0].digest, note.digest);
+  const tip = await save({ text: 'Look under allocation.', concept: undefined, label: undefined });
+  const combined = await idle((await api(route, clarification(second, note, tip), 201)).id);
+  const used = calls.length;
+  assert.equal((await api(route, clarification(second, tip, note), 201)).id, combined.id);
+  assert.equal(calls.length, used);
+  assert.equal(combined.noteUses.length, 2);
+  const changed = await revise(note, { label: 'Study area' });
+  await api(route, clarification(second, note), 409);
+  const revised = await idle((await api(route, clarification(second, changed), 201)).id);
+  assert.notEqual(revised.id, third.id);
+  assert.equal(revised.noteUses[0].version, 2);
+  assert.equal(revised.noteUses[0].label, 'Study area');
+  assert.equal((await api(path(third.id))).noteUses[0].label, mapping.label);
+  assert.equal((await api(route, clarification(second), 201)).id, plain.id);
+});
+
+test('a starting document can use a promoted version or claim one new once-only note for the same answer', async t => {
+  const lab = await workspace(t);
+  const { api, path, calls, revise, save, idle } = lab;
+  const { second, note, route } = await needsAnswer(lab, { scope: 'once', document: true });
+  const initial = calls.length;
+  await api(route, clarification(second, note), 409);
+  assert.equal(calls.length, initial);
+  const promoted = await revise(note, { scope: 'project' });
+  const parent = await api(path(second.id));
+  assert.equal(parent.canClarifyWithNotes, true);
+  assert.ok(parent.guidanceBlockedReason);
+  const child = await idle((await api(route, clarification(second, promoted), 201)).id);
+  assert.equal(child.noteUses[0].version, 2);
+  assert.ok(child.design.result.data.testCase.documentObservation);
+  assert.equal(child.designReview.result.data.verdict, 'proceed');
+  const once = await save({ scope: 'once' });
+  const body = clarification(second, once);
+  const fresh = await idle((await api(route, body, 201)).id);
+  const beforeRetry = calls.length;
+  assert.equal((await api(route, body, 201)).id, fresh.id);
+  await api(route, { ...body, change: 'A different answer.' }, 409);
+  assert.equal(calls.length, beforeRetry);
+});
+
+test('ineligible or stale answers fail before dispatch under the same authority as a new read-only attempt', async t => {
+  const lab = await workspace(t);
+  const { api, base, save, calls, project, notePath, path, restart } = lab;
+  const { first, second, note, route } = await needsAnswer(lab);
+  const wrong = await save({ concept: 'Other field' });
+  const identity = await save({ label: 'Booking' });
+  const foreign = await save({}, await project());
+  const withdrawn = await save();
+  await api(notePath(withdrawn) + '/withdraw', { confirm: true, version: 1, reason: 'No longer relevant.' });
+  const count = calls.length;
+  const body = clarification(second, note);
+  for (const invalid of [wrong, identity, foreign, withdrawn]) await api(route, clarification(second, invalid), 409);
+  await api(route, { ...body, attempt: 'stale' }, 409);
+  await api(route, { ...body, scope: 'Replace the task' }, 409);
+  await api(route, { ...body, allowWrites: true }, 400);
+  await api(route, { ...body, allowModel: false }, 400);
+  await api(route, { ...body, noteRefs: [null] }, 400);
+  await api(route, { ...body, expected: 'Substitute the expectation' }, 400);
+  await api(path(first.id) + '/revisions', clarification(first, note), 409);
+  for (const mutation of [
+    { caseGroup: { studyRunId: first.id } }, { authorization: { allowWrites: true } },
+    { execution: { result: { data: { terminal: 'complete' } } } },
+    { rerun: { parentRunId: first.id } },
+  ]) {
+    await restart(store => {
+      const row = store.run(second.projectId, second.id);
+      delete row.caseGroup;
+      delete row.rerun;
+      Object.assign(row, { execution: null, authorization: null }, mutation);
+      store.replaceRun(row);
+    });
+    assert.equal((await api(path(second.id))).canClarifyWithNotes, false);
+    await api(route, body, 409);
+  }
+  await restart(store => {
+    const row = store.run(second.projectId, second.id);
+    delete row.rerun;
+    store.replaceRun(row);
+    const root = store.run(first.projectId, first.id);
+    root.execution = { result: { data: { terminal: 'effect_unknown' } } };
+    store.replaceRun(root);
+  });
+  assert.equal((await api(path(second.id))).canClarifyWithNotes, false);
+  assert.match((await api(route, body, 409)).error, /unconfirmed write/);
+  await restart(store => {
+    const root = store.run(first.projectId, first.id);
+    root.execution = null;
+    store.replaceRun(root);
+  });
+  await api(base + '/site', { url: 'http://127.0.0.1:47242/' });
+  await api(route, body, 409);
+  const fresh = await save();
+  await api(base + '/sources', upload(rule + ' Updated.'));
+  assert.equal((await api(path(second.id))).canClarifyWithNotes, false);
+  await api(route, clarification(second, fresh), 409);
+  assert.equal(calls.length, count);
 });

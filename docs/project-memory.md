@@ -19,9 +19,19 @@ A note is optional guidance. The [original sources and confirmed business decisi
 2. Read the new review. If it clears the case, check the site, record, permissions and notes. Choose **Authorize and run** only when you are ready. This version cannot save test data. For a label match the browser receives the pair of names. You decide where it applies. The browser has to identify the record and observe the field again.
 3. If the linked option is unavailable, read the reason in **Help QA Hub**. Changed requirements need new research. A change to the test procedure or expectations may need a [separate case revision](testing-your-own-app.md#read-the-result-and-test-a-change).
 
+## Answer a design review question
+
+If the reviewer needs a detail before the first site visit, open **Answer requested details**. Give a complete answer in your own words. For example, “Use the role already assigned to the tester.” A short “yes” can lose its meaning because QA Hub keeps a question that could quote private notes with the original review.
+
+1. For an eligible single read-only record or document check, look for **Notes for the new case (optional)**. Leave it empty to continue without guidance. To use a label again, tick its current version. A one-run note already used on the earlier case needs a new approved version in [Project memory](#use-a-note-again).
+2. Check the answer, scope and selected notes. Changing the selection clears the confirmation. Choose **Save answer and generate cases**. QA Hub keeps the confirmed scope, sources and decisions, then generates and reviews a new design. Inspect its steps and expectations again.
+3. If the design clears review, check the site and permissions. **Copy confirmed scope**, when offered, fills an empty authorization field. You still choose the permitted actions and authorize the visit separately.
+
+An answer to a design review starts a linked case. A follow-up to a research question stays in the same conversation and retains the indicated research notes.
+
 ## See what happened
 
-Open **What shaped this result?**. Compare the original and latest linked versions. Inspect the selected note version, source links and the stages that received the note.
+Read the reviewed outcome first. A browser model can describe a likely match even when the reviewer lacks enough proof. Expand the original observation for context, then open **What shaped this result?** to compare the linked versions, source links and stages that received the note.
 
 - **Provided or presented** means the note was included in a request. You cannot infer that it changed a model response.
 - **Field used in the review** identifies a verified use of the label pair. Compare the exact observed caption and value with the expectation. Open the saved observation and check the record again. A mismatch is a useful finding.

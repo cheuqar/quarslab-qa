@@ -13,11 +13,19 @@ Store [tester notes](../project-memory.md) in the existing personal project data
 | Stage | How guidance can help | What remains independent |
 | --- | --- | --- |
 | Research | The tester can select background for a question. Follow-ups on that question keep the indicated selection. | Findings still require citations to the original material. A business decision goes through its own confirmation. |
-| Design | The tester can attach guidance to a single read-only case for independent review. | The calls that author rules, scenarios, data and steps receive no note. A linked case keeps the original scope, sources, expected results, steps and business digest. |
+| Design | The tester can attach guidance to a single read-only case for independent review. | The calls that author rules, scenarios, data and steps receive no note. A guided retry of an approved test keeps its scope, sources, expected results, steps and business digest. |
 | Execution | A separately authorized visit can use a field-name pair or a procedural hint. | The worker needs current permission and a fresh observation. A linked case inherits no browser permission, observations or verdict. |
 | Results | The reviewer receives the observations and field matches reconstructed from evidence. | The reviewer does not receive the tester's explanation or the executor's opinion. A supplied note alone proves no influence. |
 
 Guided execution covers an existing record or a registered starting document. Keep the original heading, section, record identity and sign-in checks. Accept only a unique, complete caption for one measured field. Reject a collision with an identifier, a different check or another eligible page. A direct match stays a direct match. Never use the expected value to choose between fields.
+
+## When a reviewer asks for details
+
+An [answer to a design review](../project-memory.md#answer-a-design-review-question) can lead to a different design. Keep the original scope, sources and decisions, then author and review the new case. A current, unexecuted, single read-only record or starting document can offer a fresh selection of notes. Leave it unchecked by default. A prior selection never carries over by itself.
+
+The answer goes to the design authors. When the prior reviewer had access to notes, preserve the exact question in the original review and use a neutral prompt for the new request. A tester must supply enough context for the answer to stand alone. This keeps a reviewer’s quotation of a private note out of the next authoring request.
+
+Identify a retry by the parent, review attempt, answer and set of selected note IDs and versions. The same request reopens the saved child even if the selection order differs. Changing the selection requires a distinct child and current authority. A spent one-run version cannot be claimed by a second case. Execution still requires separate permission.
 
 ## Reuse and correction
 
