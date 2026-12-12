@@ -146,7 +146,7 @@ function successfulSave(action, observation, spec, origin) {
 function issuedProof(plan, policy, save, source, prior, lookup) {
   const candidates = source.recordFields.filter(canUseRecordReference);
   if (candidates.length !== 1 || !prior.length || !lookup || !policy.writePaths.includes(new URL(source.url).pathname)
-      || !policy.readPaths.includes(new URL(lookup.action).pathname)
+      || !allowsRequest(policy, lookup.action, 'GET', false)
       || (policy.issuedReferencePath && lookup.action !== policy.origin + policy.issuedReferencePath)
       || (policy.login && (lookup.action !== policy.origin + policy.login.lookupPath
         || lookup.parameter !== policy.login.lookupParameter || candidates[0].label !== policy.login.referenceLabel))) return false;
