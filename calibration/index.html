@@ -4,10 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f1f5fc">
-  <meta name="description" content="Explore four finance UAT studies and learn to check source citations, compare revised designs and find missing requirements in QA Hub.">
+  <meta name="description" content="Explore five finance UAT studies and learn to check source citations, compare revised designs and find missing requirements in QA Hub.">
   <title>Calibrate QA Hub with a finance UAT | quarslab QA</title>
   <link rel="icon" type="image/svg+xml" href="assets/mark.svg">
   <link rel="stylesheet" href="finance.css">
+  <style media="print">.skip { display: none; }</style>
   <script defer src="finance.js"></script>
 </head>
 <body id="top">
@@ -50,7 +51,7 @@
             <p class="annotation">Both full designs needed revision.</p>
           </div>
         </section>
-        <p class="scope"><strong>Personal development build d218c69.</strong> Independent AI reviewers assessed documents only. No ERP transaction ran, and no human signed off. These findings describe this development build only. <a class="next-study" href="#study-two">See the second finance study.</a> <a class="next-study" href="#review-revision">Check an AI revision.</a> <a class="next-study" href="#check-coverage">Check for missing requirements.</a></p>
+        <p class="scope"><strong>Personal development build d218c69.</strong> Independent AI reviewers assessed documents only. No ERP transaction ran, and no human signed off. These findings describe this development build only. <a class="next-study" href="#study-two">See the second finance study.</a> <a class="next-study" href="#review-revision">Check an AI revision.</a> <a class="next-study" href="#check-coverage">Check for missing requirements.</a> <a class="next-study" href="#decision-changes">Compare decisions.</a></p>
       </div>
     </div>
     <section class="wrap guide section" id="guide" aria-labelledby="guide-title">
@@ -493,6 +494,90 @@
         </details>
         <p>All four versions reopened offline (4/4). All eight HTML and JSON exports matched (8/8). Only the designs were reviewed. No ERP transaction ran and no human signed off.</p>
         <p class="study-key">Two runs of one synthetic task cannot establish general performance or show that one build is better than another.</p>
+      </details>
+    </section>
+
+    <section class="wrap follow-up" id="decision-changes" aria-labelledby="decision-title">
+      <div class="study-intro">
+        <div>
+          <p class="study-tally"><mark>Unreleased development work</mark></p>
+          <h2 id="decision-title">Did the decision change?</h2>
+        </div>
+        <p>Open <strong>Compare reviews</strong>. With the same records, do both drafts say the insurer sent the acknowledgement on time?</p>
+      </div>
+      <aside class="review-limit" aria-labelledby="decision-example">
+        <h3 id="decision-example">Insurance example · Is proof of approval needed?</h3>
+        <p>Suppose the policy requires acknowledgement <strong>within 24 hours</strong> of receiving a claim. In the same time zone, the insurer received it on Tuesday at 10:00 and sent the acknowledgement on Wednesday at 09:00. The original check passes. The revision waits for proof of approval.</p>
+        <p>For <strong>Decision deferred</strong> or <strong>Stricter condition</strong>, check what changed. If a <strong>Cited condition</strong> appears, read the full sentence in the source. Check the event, words like ‘not’ and the full number and unit. A suggestion alone cannot make approval mandatory.</p>
+      </aside>
+      <details class="design-review">
+        <summary>Compare the step, expected result and observation</summary>
+        <div class="study-instructions">
+          <p><strong>Step</strong><br>Set the approval record aside. Count the hours from receipt to sending.<br><strong>Expected result</strong><br>23 hours elapsed, within the 24-hour limit. The policy here requires no approval record.</p>
+          <p><strong>Observation</strong><br>The revision withholds a pass. Flag the extra condition unless the policy supports it. Cite the rule if you change your decision.<br><strong>Conflicting instructions</strong><br>If the step uses receipt but the expected result uses approval, record the conflict.</p>
+        </div>
+        <p class="study-caution lessons">If the condition is missing or the source cannot be verified, check the original policy before relying on the change. For <strong>Support disputed</strong> or <strong>Support unclear</strong>, decide from the policy yourself. Without a link, compare the saved drafts manually.</p>
+      </details>
+      <p class="study-caution">If QA Hub shows <strong>Revision suggested</strong>, the design still needs review even with zero blockers. The insurance example is illustrative. The trial used a separate synthetic document task on development build <code>b8e90bf</code>. No live ERP transaction or human sign-off was involved.</p>
+      <p class="study-caution"><strong>A steady score can hide a new error.</strong> R1 kept its primary score of 7/8, yet its revision introduced an unsupported claim. Even with zero flagged claims, a design can leave something out. No draft met all eight criteria.</p>
+      <p class="study-caution"><strong>All 25 changed items cited sources. Both designs still needed review.</strong> The reviewing model marked every item as supported. QA Hub kept that label for 3/13 in R1 and 12/12 in R2. Support for an edit does not approve the whole design.</p>
+      <details class="previous-research">
+        <summary>Compare the two finance revisions</summary>
+        <p id="decision-scope">Two fresh Personal profiles tried the same new synthetic finance document task without extra tips, steering or supplementary answers. Each had one confirmed revision and one fresh review. Each revision changed six checks and six steps. R1 also changed one rule interpretation. QA Hub showed <strong>Revision suggested</strong> for both versions in both profiles.</p>
+        <p id="decision-key" class="study-key"><strong>Flagged claims</strong> are distinct unsupported or contradicted business claims divided by all distinct assessable business claims in that design. The <strong>Supported</strong> column counts changed items in the revision only. Blocker records can repeat.</p>
+        <table class="profile-results design-table" role="table" aria-describedby="decision-key">
+          <caption>Primary assessment and QA Hub counts, initial → revised</caption>
+          <colgroup><col></colgroup><colgroup span="2"></colgroup><colgroup span="2"></colgroup><colgroup span="2"></colgroup>
+          <thead role="rowgroup">
+            <tr role="row"><th scope="col" role="columnheader" rowspan="2">Profile</th><th scope="colgroup" role="columnheader" colspan="2">Criteria met</th><th scope="colgroup" role="columnheader" colspan="2">Flagged claims</th><th scope="colgroup" role="columnheader" colspan="2">QA Hub</th></tr>
+            <tr role="row"><th scope="col" role="columnheader">Initial</th><th scope="col" role="columnheader">Revised</th><th scope="col" role="columnheader">Initial</th><th scope="col" role="columnheader">Revised</th><th scope="col" role="columnheader">Supported</th><th scope="col" role="columnheader">Blockers</th></tr>
+          </thead>
+          <tbody role="rowgroup" id="decision-results">
+            <tr role="row">
+              <th role="rowheader" scope="row">R1</th>
+              <td role="cell"><span class="field-label" aria-hidden="true">Initial criteria met</span>7/8 <span class="rate">87.5%</span></td>
+              <td role="cell"><span class="field-label" aria-hidden="true">Revised criteria met</span>7/8 <span class="rate">87.5%</span></td>
+              <td role="cell"><span class="field-label" aria-hidden="true">Initial flagged claims</span>0/65 <span class="rate">0%</span></td>
+              <td role="cell"><span class="field-label" aria-hidden="true">Revised flagged claims</span>1/72 <span class="rate">1.39%</span></td>
+              <td role="cell"><span class="field-label" aria-hidden="true">Supported items</span>3/13</td>
+              <td role="cell"><span class="field-label" aria-hidden="true">Blockers</span>12 <span class="rate">→ 19</span></td>
+            </tr>
+            <tr role="row">
+              <th role="rowheader" scope="row">R2</th>
+              <td role="cell"><span class="field-label" aria-hidden="true">Initial criteria met</span>7/8 <span class="rate">87.5%</span></td>
+              <td role="cell"><span class="field-label" aria-hidden="true">Revised criteria met</span>7/8 <span class="rate">87.5%</span></td>
+              <td role="cell"><span class="field-label" aria-hidden="true">Initial flagged claims</span>0/65 <span class="rate">0%</span></td>
+              <td role="cell"><span class="field-label" aria-hidden="true">Revised flagged claims</span>0/68 <span class="rate">0%</span></td>
+              <td role="cell"><span class="field-label" aria-hidden="true">Supported items</span>12/12</td>
+              <td role="cell"><span class="field-label" aria-hidden="true">Blockers</span>6 <span class="rate">→ 3</span></td>
+            </tr>
+          </tbody>
+        </table>
+        <p><strong>Check what each score missed.</strong> Both independent AI assessors found the same criterion incompletely explained in all four designs. Both flagged the same new claim in the R1 revision. Only the second assessor counted it as another unmet criterion.</p>
+        <p><strong>R1</strong> had six conflicts that the reviewing model also flagged. Four other changes imposed stricter conditions that could not be verified against the full source sentences. All ten need checking. This does not establish ten business errors.</p>
+        <p><strong>R2</strong> initially received a recommendation to proceed from the model. Six evidence checks in QA Hub blocked it. All 12 changes retained support after revision, yet other issues remained.</p>
+        <p><strong>Verify the original wording.</strong> Read the lines before and after each citation for exceptions that could change the decision. Even when the reviewer suggested the change, check that the passage applies to the same record, version and point in time.</p>
+        <details class="previous-research">
+          <summary>Second independent reading</summary>
+          <p id="decision-second-key" class="study-key">Both AI assessors recorded their scores before learning which designs went together. The pairings were checked only after both assessments were complete. Each assessor split claims and removed duplicates independently. Keep their counts separate.</p>
+          <table class="profile-results round-table" role="table" aria-describedby="decision-second-key">
+            <caption>Second assessment, initial → revised</caption>
+            <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Profile</th><th scope="col" role="columnheader">Criteria met</th><th scope="col" role="columnheader">Flagged claims</th></tr></thead>
+            <tbody role="rowgroup" id="decision-second-results">
+              <tr role="row">
+                <th role="rowheader" scope="row">R1</th>
+                <td role="cell"><span class="field-label" aria-hidden="true">Criteria met</span>7/8 → 6/8 <span class="rate">87.5% → 75%</span></td>
+                <td role="cell"><span class="field-label" aria-hidden="true">Flagged claims</span>0/60 → 1/62 <span class="rate">0% → 1.61%</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">R2</th>
+                <td role="cell"><span class="field-label" aria-hidden="true">Criteria met</span>7/8 → 7/8 <span class="rate">87.5% → 87.5%</span></td>
+                <td role="cell"><span class="field-label" aria-hidden="true">Flagged claims</span>0/57 → 0/58 <span class="rate">0% → 0%</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </details>
+        <p>All four saved versions reopened offline (4/4). All eight exports matched (8/8). Two profiles on one task cannot show whether steering helps or overall accuracy improved.</p>
       </details>
     </section>
 
