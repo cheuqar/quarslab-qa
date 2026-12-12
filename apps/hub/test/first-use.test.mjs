@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -54,11 +54,15 @@ async function fixture(t, { rejectFirst = false } = {}) {
     } else if ('scenario' in input) {
       answer = input.task.clarifications.length < 3 ? { questions: ['What synthetic expense reference should be used?'] } : {
         title: 'Meal explanation check',
-        preconditions: [], testData: [{ name: 'Expense reference', value: input.task.clarifications.at(-1).answer }],
-        checks: [{ id: 'check', title: 'Blank explanation', expected: 'The form accepts a blank explanation.', citations: [quote] }],
+        preconditions: ['Use a new test expense.'], testData: [{ name: 'Expense reference', value: input.task.clarifications.at(-1).answer },
+          { name: 'Category', value: 'Meal' }, { name: 'Amount', value: '300' }, { name: 'Explanation', value: '' }],
+        checks: [{ id: 'C1', title: 'Blank explanation', expected: 'The form accepts a blank explanation.', citations: [quote],
+          observation: 'Verify the amount and category for this expense and check for any required explanation warning.' }],
       };
     } else if ('designCase' in input) {
-      answer = { steps: [{ id: 'step', instruction: 'Use {{data:Expense reference}}.' }], checkSteps: [{ checkId: 'check', stepId: 'step' }] };
+      answer = { steps: [{ id: 'P1', instruction: 'Prepare expense {{data:Expense reference}} in category {{data:Category}} for {{data:Amount}}.' },
+        { id: 'P2', instruction: 'Leave the explanation blank and check whether validation accepts the expense.' }],
+        checkSteps: [{ checkId: 'C1', stepId: 'P2' }] };
     } else if ('ruleStatements' in input) {
       answer = { title: 'Meal expense', objective: 'Check the explanation at the threshold.' };
     } else {
@@ -268,10 +272,42 @@ test('first-time tester can reconnect and carry answers through the ordinary Hub
   await page.getByRole('link', { name: 'Open original design and review' }).waitFor();
   await consent('Retry independent review');
   await button('Retry independent review').click();
-  await page.getByRole('heading', { name: 'Ready to run', exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'Design reviewed', exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'Connect a site when ready' }).waitFor();
+  await button('Export design as JSON').waitFor();
+  assert.equal(await button('Authorize and run').count(), 0);
+  const downloading = page.waitForEvent('download');
+  await button('Export design as JSON').click();
+  const download = await downloading;
+  const exported = JSON.parse(await readFile(await download.path(), 'utf8'));
+  assert.equal(download.suggestedFilename(), `qa-design-${exported.runId}.json`);
+  assert.equal(exported.review.verdict, 'proceed');
+  assert.equal(exported.testCase.checks[0].citations[0].quote, policy.trim());
+  assert.equal(exported.bindingPlan.status, 'unbound');
+  const printing = page.waitForEvent('download');
+  await button('Download printable design').click();
+  const printable = await printing;
+  assert.equal(printable.suggestedFilename(), `qa-design-${exported.runId}.html`);
+  const html = await readFile(await printable.path(), 'utf8');
+  assert.ok(html.includes(exported.version.designDigest));
+  assert.ok(html.includes(policy.trim()));
+  const preview = await browser.newPage({ viewport: { width: 920, height: 1000 } });
+  const requests = [];
+  preview.on('request', request => requests.push(request.url()));
+  await preview.setContent(html);
+  await preview.getByRole('heading', { name: 'Expected results and evidence' }).waitFor();
+  assert.equal(await preview.locator('script, img, form, iframe, a, link').count(), 0);
+  assert.deepEqual(requests, []);
+  if (process.env.QA_P5_UI_EVIDENCE) {
+    const folder = process.env.QA_P5_UI_EVIDENCE;
+    await writeFile(join(folder, 'reviewed-test-design.html'), html);
+    await writeFile(join(folder, 'reviewed-test-design.json'), JSON.stringify(exported, null, 2));
+    await preview.screenshot({ path: join(folder, '06-printable-design.png'), fullPage: true });
+  }
+  await preview.close();
   await mark('04-reviewed-new-version');
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole('heading', { name: 'Ready to run', exact: true }).scrollIntoViewIfNeeded();
+  await page.getByRole('heading', { name: 'Design reviewed', exact: true }).scrollIntoViewIfNeeded();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
   await mark('05-mobile-reviewed-version');
   assert.deepEqual(errors, []);

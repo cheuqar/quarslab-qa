@@ -40,6 +40,15 @@ export function documentAdmission(authorization, document, approvedIdentity) {
     && (document.role === undefined || login?.role === document.role);
 }
 
+export function readAdmission(authorization, target) {
+  const { url, sitePolicy, allowWrites } = authorization ?? {};
+  if (allowWrites !== false || !URL.canParse(url) || !sitePolicy) return false;
+  const start = new URL(url);
+  return start.origin === sitePolicy.origin && sitePolicy.startPaths?.includes(start.pathname)
+    && (target.account === undefined || sitePolicy.login?.accountValue === target.account)
+    && (target.role === undefined || sitePolicy.login?.role === target.role);
+}
+
 export const checkEvidenceScopes = Object.freeze([
   'browser_observation', 'pre_submit_form', 'same_record_readback', 'record_absence',
 ]);
@@ -75,12 +84,15 @@ export function parseModelJSON(raw) {
 export function strictSources(sources) {
   const map = new Map();
   for (const source of sources ?? []) {
-    const { startLine, endLine } = source.locator ?? {};
+    const { startLine, endLine, startColumn, endColumn } = source.locator ?? {};
     requireContract(isText(source.id) && !map.has(source.id)
       && (isText(source.version) || Number.isSafeInteger(source.version))
       && /^[a-f0-9]{64}$/.test(source.sha256 ?? '') && isText(source.text)
       && Number.isSafeInteger(startLine) && Number.isSafeInteger(endLine) && startLine > 0
-      && endLine - startLine + 1 === source.text.split('\n').length,
+      && endLine - startLine + 1 === source.text.split('\n').length
+      && (startColumn === undefined && endColumn === undefined || startLine === endLine
+        && Number.isSafeInteger(startColumn) && startColumn >= 1 && Number.isSafeInteger(endColumn)
+        && endColumn - startColumn + 1 === source.text.length),
     'The supplied source excerpt is missing a version, exact line span, or source digest.');
     map.set(source.id, source);
   }
@@ -102,17 +114,26 @@ export function citations(rows, sources) {
       const first = excerpt.indexOf(row.quote);
       requireContract(source.text.indexOf(row.quote, source.text.indexOf(row.quote) + 1) === -1,
         'The external quotation repeats in the source excerpt. Include the distinguishing context.');
-      const sameDocument = [...sources.values()].filter((other) => other.id !== source.id &&
-        other.documentId === source.documentId && (other.locator.endLine < startLine || other.locator.startLine > endLine));
-      requireContract(!sameDocument.some((other) => other.text.includes(row.quote)),
-        'The external quotation appears in more than one original location. Include the distinguishing context.');
+      // Local reader rows have distinct verified locations. An external search hit may still be ambiguous.
+      if (source.upstream || !source.evidence.locations?.length) {
+        const sameDocument = [...sources.values()].filter((other) => other.id !== source.id &&
+          other.documentId === source.documentId && (other.locator.endLine < startLine || other.locator.startLine > endLine));
+        requireContract(!sameDocument.some((other) => other.text.includes(row.quote)),
+          'The external quotation appears in more than one original location. Include the distinguishing context.');
+      }
       const line = startLine + excerpt.slice(0, first).split('\n').length - 1;
       requireContract(line === startLine && line + row.quote.split('\n').length - 1 === endLine,
         'The cited line range must identify the exact occurrence of the external quotation.');
     }
+    const locator = { startLine, endLine };
+    if (source.locator.startColumn !== undefined) {
+      const start = source.locator.startColumn + excerpt.indexOf(row.quote);
+      locator.startColumn = start;
+      locator.endColumn = start + row.quote.length - 1;
+    }
     return {
       id: source.id, version: source.version, documentId: source.documentId,
-      locator: { startLine, endLine }, quote: row.quote, sha256: source.sha256
+      locator, quote: row.quote, sha256: source.sha256
     };
   });
 }

@@ -52,6 +52,7 @@ async function run() {
     directory: resolve(process.env.ASTRA_DATA_DIR ?? '.astra-data'),
     origins,
     password: await secret('ASTRA_HUB_PASSWORD'),
+    git: { configFile: process.env.ASTRA_GIT_CONFIG_FILE },
     personal,
     login,
     sample,

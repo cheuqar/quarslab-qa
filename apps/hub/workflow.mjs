@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
-import { findExcerpts, isCurrentSourceReader, isPdfSource, readSourceView, sha256 } from '../../knowledge/index.mjs';
+import { excerptText, isCurrentSourceReader, isPdfSource, readSourceView, researchPageSize, searchExcerpts, sha256 } from '../../knowledge/index.mjs';
 import { actionTypes as browserActions, loginInput } from '../../workers/browser/policy.mjs';
 
-import { retainReviewedDesign, reviseStep } from '../../engine/index.mjs';
-import { documentAdmission, StageError } from '../../engine/contracts.mjs';
+import { retainReviewedDesign, reviseStep, verifyReviewedDesign } from '../../engine/index.mjs';
+import { designExport } from './design-export.mjs';
+import { digest, documentAdmission, readAdmission, StageError } from '../../engine/contracts.mjs';
 import { addDecisionSources, caseResearchSources, decisionInputs, decisionOptions, makeDecision, selectedDecisions, sourceKey, studyId } from './cases.mjs';
 import { RequestError, requiredText } from './errors.mjs';
 
@@ -22,6 +23,7 @@ export function designClarificationQuestions(run) {
 }
 
 const timestamp = () => new Date().toISOString();
+const confirmationDigest = ({ snapshotId, confirmation }) => digest({ snapshotId, confirmation });
 const safeFailure = (message) => ({
   status: 'failed', data: null, calls: [], error: { code: 'hub_failure', message },
 });
@@ -91,7 +93,7 @@ function researchTask(question, history, sources, decisions, clarification) {
   } : {}) };
 }
 
-function carryResearch(base, sources) {
+function carryResearch(base, sources, { citedOnly = false } = {}) {
   const prior = base.result.data;
   const used = new Map();
   const seen = new Set();
@@ -112,7 +114,7 @@ function carryResearch(base, sources) {
     });
   }
   // Even an unanswered question may have retrieved material worth checking against the operator's answer.
-  const originals = used.size ? [...used.values()] : base.sources;
+  const originals = used.size || citedOnly ? [...used.values()] : base.sources;
   addDecisionSources(sources, [{ sources: originals }]);
   const byKey = new Map(sources.map(source => [sourceKey(source), source.id]));
   for (const type of ['findings', 'conflicts']) {
@@ -209,7 +211,9 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
     for (const source of sources) {
       const pinned = snapshot?.sources.find((item) => item.id === source.documentId && item.sha256 === source.sha256 &&
         item.version === source.version);
-      if (!pinned) throw new RequestError(409, 'The original does not match the pinned knowledge version.');
+      if (!pinned || pinned.title !== source.title || digest(pinned.git ?? null) !== digest(source.git ?? null)) {
+        throw new RequestError(409, 'The original does not match the pinned knowledge version.');
+      }
       if (!isCurrentSourceReader(pinned)) {
         throw new RequestError(409, 'The reading copy needs an update. Import or select the same original again, then start a new run.');
       }
@@ -224,9 +228,9 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
           startLine < 1 || endLine < startLine || endLine > view.lines.length) {
         throw new RequestError(409, 'The pinned quote does not match the verified original.');
       }
-      const excerpt = view.lines.slice(startLine - 1, endLine).join('\n');
-      if (excerpt !== source.text) throw new RequestError(409, 'The pinned quote does not match the verified original.');
-      if (snapshot?.connection || source.evidence) {
+      const excerpt = excerptText(view.lines, source.locator);
+      if (!excerpt || excerpt !== source.text) throw new RequestError(409, 'The pinned quote does not match the verified original.');
+      if (snapshot?.connection || source.evidence || view.locations || source.locator.startColumn) {
         const locations = view.locations?.slice(startLine - 1, endLine);
         if (sha256(excerpt) !== source.evidence?.excerptSha256 ||
             JSON.stringify(locations) !== JSON.stringify(source.evidence?.locations)) {
@@ -300,6 +304,7 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
     const decisionData = decisionInputs(decisions, sources);
     const steering = decisionData || extra ? { ...extra, decisions: decisionData } : undefined;
     const task = { question, scope,
+      ...(run.confirmation.designMode ? { designMode: run.confirmation.designMode } : {}),
       ...(run.confirmation.clarifications?.length ? { clarifications: run.confirmation.clarifications } : {}),
     };
     if (run.caseGroup) {
@@ -311,10 +316,26 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
       const { field, value } = run.rerun.measurement;
       task.scope = `${scope}\nEvaluate only the selected test input ${JSON.stringify(field)} = ${JSON.stringify(value)}. Derive the expectation from the newly confirmed sources.`;
     }
-    const site = store.browserSite(project.id);
+    const site = task.designMode === 'requirements' ? undefined : store.browserSite(project.id);
     const login = site?.login;
     const approvedDocumentIdentity = login ? { account: login.accountValue, role: login.role, revision: site.revision } : undefined;
-    return { ...publicEngineContext(project, run), task, sources, steering, signal, approvedDocumentIdentity };
+    return { ...publicEngineContext(project, run), task, sources, steering, signal, approvedDocumentIdentity,
+      confirmationDigest: confirmationDigest(run) };
+  }
+
+  function checkedReview(run) {
+    const design = run.design?.result?.data;
+    const review = run.designReview?.result?.data;
+    if (run.design?.result?.status !== 'ok' || run.designReview?.result?.status !== 'ok' ||
+        !design?.confirmationDigest || !review?.reviewDigest || design.runId !== run.id || design.projectId !== run.projectId ||
+        confirmationDigest(run) !== design.confirmationDigest) {
+      throw new RequestError(409, 'This case needs a verified design, confirmed scope and independent review.');
+    }
+    try {
+      verifyReviewedDesign(design, review, run.confirmation.sources);
+    } catch {
+      throw new RequestError(409, 'The design, review or selected excerpts failed an integrity check.');
+    }
   }
 
   async function authoringReady(project, run, operation, signal) {
@@ -409,7 +430,7 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
       throw new RequestError(400, 'Check the visible content and conditions for each selected PDF excerpt against the original page before confirming.');
     }
     return pdf.map(({ id, sha256, locator }) => ({
-      id, sha256, startLine: locator.startLine, endLine: locator.endLine,
+      id, sha256, ...locator,
     }));
   }
 
@@ -427,6 +448,26 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
       if (!snapshot?.sources.length) throw new RequestError(409, 'Import or connect a business source first.');
       return createRun(project, snapshot.id);
     },
+    async exportDesign(project, run) {
+      checkedReview(run);
+      const snapshot = project.snapshots.find(item => item.id === run.snapshotId);
+      try {
+        const sources = run.confirmation.sources;
+        if (snapshot?.connection) {
+          for (const id of new Set(sources.map(item => item.documentId))) {
+            const source = snapshot.sources.find(item => item.id === id);
+            if (!source) throw new RequestError(409, 'An original document is missing.');
+            await projectKnowledge.open(project.id, snapshot, source, undefined, { share: true });
+          }
+        }
+        await verifySources(project, run, sources);
+        confirmedDecisions(run);
+        return designExport(run, snapshot);
+      } catch (error) {
+        if (error instanceof RequestError) throw error;
+        throw new RequestError(409, 'The design could not be exported. Check the original files, reading copies and permissions.');
+      }
+    },
     async prepareRerun(project, parent, groupId, mode, snapshotId, measurement) {
       assertIdle(parent);
       const run = newRun(project, snapshotId);
@@ -438,6 +479,7 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
 
       const previousDesign = parent.design?.result;
       const previousReview = parent.designReview?.result;
+      if (previousDesign?.data?.businessDigest) checkedReview(parent);
       if (previousDesign?.status !== 'ok' || previousReview?.status !== 'ok' || !parent.confirmation?.sources.length) {
         throw new RequestError(409, 'The original case needs a reusable independent review and pinned sources. Start new research using the current knowledge version.');
       }
@@ -482,12 +524,18 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
       }
       const baseId = retry ? recent.clarification?.turnId : body.answerToTurnId;
       const latestAnswer = run.research.findLast(({ result }) => result?.status === 'ok');
+      const moreId = retry ? recent.moreFrom : body.moreFrom;
+      const more = moreId !== undefined ? latestAnswer : null;
+      if (moreId !== undefined && (more?.id !== moreId || !more.coverage?.nextOffset || baseId !== undefined ||
+          (!retry && recent !== more))) {
+        throw new RequestError(409, 'Reopen the latest search before requesting more matches.');
+      }
       const base = baseId === undefined ? null : latestAnswer;
       if (baseId !== undefined && (base?.id !== baseId || !base?.result.data.questions?.length)) {
         throw new RequestError(409, 'These questions no longer match the current research. Reopen the run to read the latest response.');
       }
-      const question = retry ? recent.question : requiredText(body.question, base ? 'Your answer' : 'Research question', 5000);
-      const decisions = selectedDecisions(store, run, retry ? recent.decisionIds : body.decisionIds);
+      const question = retry ? recent.question : more ? more.question : requiredText(body.question, base ? 'Your answer' : 'Research question', 5000);
+      const decisions = selectedDecisions(store, run, retry ? recent.decisionIds : more ? more.decisionIds : body.decisionIds);
       const chosenIds = new Set(decisions.map(({ id }) => id));
       if (base?.decisionIds?.some(id => !chosenIds.has(id))) {
         throw new RequestError(409, 'Select the business decisions used in this response. If a decision has changed, send a new follow-up using the current decisions.');
@@ -501,6 +549,7 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
       } : undefined;
       const turn = {
         ...beginOperation('research', modelConsent), question, sources: [], decisionIds: [...chosenIds],
+        ...(more ? { moreFrom: more.id } : {}),
         ...(retry ? { retryOf: recent.id } : {}), ...(clarification ? { clarification } : {}),
       };
       run.research.push(turn);
@@ -520,11 +569,16 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
             turn.sources = result.sources;
             turn.retrieval = result.receipt;
           } else {
-            turn.sources = await findExcerpts(store.projectRoot(project.id), snapshot, question);
+            const result = await searchExcerpts(store.projectRoot(project.id), snapshot, question, { offset: more?.coverage.nextOffset });
+            turn.sources = result.sources;
+            turn.coverage = result.coverage;
             const last = earlier.at(-1);
-            if (last && turn.sources.length < 12) {
+            if (more) {
+              turn.retainedResearch = carryResearch(more, turn.sources, { citedOnly: true });
+              await verifySources(project, run, turn.sources, signal, { research: true });
+            } else if (last && turn.sources.length < researchPageSize) {
               const linked = new Set(last.result.data.findings.flatMap((finding) => finding.citations.map((cite) => cite.id)));
-              const anchors = last.sources.filter((source) => linked.has(source.id)).slice(0, 12 - turn.sources.length);
+              const anchors = last.sources.filter((source) => linked.has(source.id)).slice(0, researchPageSize - turn.sources.length);
               addDecisionSources(turn.sources, [{ sources: anchors }]);
             }
           }
@@ -618,7 +672,9 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
         && !decisions.some((decision) => {
           return citations.every((cite) => decision.sources.some((source) =>
             source.documentId === cite.documentId && source.sha256 === cite.sha256
-            && source.locator.startLine <= cite.locator.startLine && source.locator.endLine >= cite.locator.endLine));
+            && source.locator.startLine <= cite.locator.startLine && source.locator.endLine >= cite.locator.endLine
+            && (!source.locator.startColumn || source.locator.startColumn <= cite.locator.startColumn
+              && source.locator.endColumn >= cite.locator.endColumn)));
         }))) {
         throw new RequestError(409, 'The selected quotes conflict on when the rules apply. Record a decision and select the quotes on each side before continuing.');
       }
@@ -627,7 +683,10 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
         || (run.rerun && body.coverage !== 'single'))) {
         throw new RequestError(400, 'Choose a single case or a threshold comparison.');
       }
+      const designMode = body.designMode ?? (store.browserSite(project.id)?.login ? 'registered' : 'requirements');
+      if (!['requirements', 'registered'].includes(designMode)) throw new RequestError(400, 'Choose a supported design mode.');
       run.confirmation = {
+        designMode,
         question: turn.clarification?.originalQuestion ?? turn.question, scope, sources, researchTurnId: turn.id, confirmedAt: timestamp(),
         ...(turn.clarification?.answers.length ? { clarifications: turn.clarification.answers } : {}),
         ...(checked.length ? { checkedPdfExcerpts: checked } : {}),
@@ -746,7 +805,11 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
         throw new RequestError(409, 'Wait for an independent design review that clears this case to run.');
       }
       const design = run.design.result.data;
-      if (run.rerun && body.designDigest !== design.digest) {
+      if (design.businessDigest || design.confirmationDigest) checkedReview(run);
+      if (design.bindingPlan?.status === 'needs_confirmation') {
+        throw new RequestError(409, 'This design can be exported. Automated saving needs a verified confirmation and same-record lookup first.');
+      }
+      if ((run.rerun || body.designDigest !== undefined) && body.designDigest !== design.digest) {
         throw new RequestError(409, 'This authorization does not match the reviewed design. Reopen the run and confirm again.');
       }
       confirmedDecisions(run);
@@ -781,6 +844,9 @@ export function createWorkflow({ store, engine, projectKnowledge, modelSettings,
         ...(run.rerun?.mode === 'current' ? { expectedConfirmedAt: timestamp() } : {}),
         sitePolicy: policy, rationale, authorizedAt: timestamp(),
       };
+      if (design.testCase.readTarget && !readAdmission(authorization, design.testCase.readTarget)) {
+        throw new RequestError(400, 'This reviewed case requires read-only access to an approved entry page and any sign-in identity specified in the case.');
+      }
       if (design.testCase.documentObservation && !documentAdmission(authorization, design.testCase.documentObservation, design.approvedDocumentIdentity)) {
         throw new RequestError(400, 'Choose the registered document page and account with read-only permissions. If site permissions changed, review a new design before running the case.');
       }

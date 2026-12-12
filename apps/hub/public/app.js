@@ -220,7 +220,8 @@ function renderModelSettings(settings, returnTo) {
 }
 
 function sourceHref(projectId, snapshotId, documentId, range) {
-  const query = range ? `?start=${range.startLine}&end=${range.endLine}` : '';
+  const columns = range?.startColumn ? `&from=${range.startColumn}&to=${range.endColumn}` : '';
+  const query = range ? `?start=${range.startLine}&end=${range.endLine}${columns}` : '';
   return `#/projects/${projectId}/snapshots/${snapshotId}/sources/${documentId}${query}`;
 }
 
@@ -245,10 +246,15 @@ function citations(projectId, snapshotId, sources, references) {
     const native = nativeLocation(source.evidence?.locations?.[range.startLine - source.locator.startLine]);
     return el('div', { class: 'context' },
       link(sourceHref(projectId, snapshotId, source.documentId, range),
-        `${source.title} · v${source.version} · ${native || `Original lines ${range.startLine}–${range.endLine}`}`,
+        `${source.title} · v${source.version} · ${native || `Original lines ${range.startLine}–${range.endLine}`}${columnCaption(range)}`,
         evidenceTab()),
+      source.git ? p(`${source.git.repository} · ${source.git.commit.slice(0, 12)}`, 'meta') : null,
       reference.quote ? p(reference.quote, 'meta message') : null);
   });
+}
+
+function columnCaption(locator) {
+  return locator.startColumn ? ` · columns ${locator.startColumn}–${locator.endColumn}` : '';
 }
 
 async function encodedFile(file) {
@@ -413,17 +419,20 @@ function renderProject(project, status) {
         feedback(changed ? 'Documents imported and knowledge version created.' : 'The documents match the current version.');
         await navigate();
       }),
+      renderGitPicker(project, current, base),
       current?.sources.length ? list(current.sources.map((source) =>
         link(sourceHref(project.id, current.id, source.id),
-          `${source.title} · v${source.version}${source.readerOutdated ? ' · Update reading copy' :
+          `${source.title} · v${source.version}${gitLabel(source)}${source.readerOutdated ? ' · Update reading copy' :
             source.availability === 'original-only' ? ' · Original download only' : ''}`)), 'entries') :
         p('There are no documents in this project yet.', 'meta'),
       project.snapshots.length > 1 ? details('Earlier knowledge versions', project.snapshots.slice(0, -1).reverse().map((snapshot) =>
         el('div', {}, el('h3', {}, `Knowledge version ${snapshot.number} · ${date(snapshot.createdAt)}`),
+          snapshot.gitImport ? details('Git changes and cases to review', gitChanges(project, snapshot.gitImport)) : null,
           list(snapshot.sources.map((source) => link(sourceHref(project.id, snapshot.id, source.id),
-            `${source.title} · v${source.version}`)), 'entries')))) : null,
+            `${source.title} · v${source.version}${gitLabel(source)}`)), 'entries')))) : null,
     );
   const researchSection = section('Research and testing',
+      !project.browserSite.pages.length ? p('Design and export tests from your documents before connecting a site. Research and design do not open the test application.', 'meta') : null,
       project.sampleOrigin && current?.sources.length && !project.runs.length ?
         p('Start research and ask when a Meal expense requires a business explanation.') : null,
       current?.sources.length ? form('Start new research', [], async () => {
@@ -502,7 +511,7 @@ function pdfRowReview(base, project, source, canReview, saved) {
   return details(canReview ? 'Confirm a PDF table row' : 'Review the confirmed PDF row', open, review);
 }
 
-function renderSource(project, data, startLine, endLine) {
+function renderSource(project, data, startLine, endLine, from, to) {
   const { source, lines, snapshot, access, limitations, locations, references, canReviewPdfRows } = data;
   const configuredStart = Number(startLine);
   const configuredEnd = Number(endLine);
@@ -516,10 +525,11 @@ function renderSource(project, data, startLine, endLine) {
     p(link(`#/projects/${project.id}`, project.name), 'meta'),
     title(source.title),
     p(`Document version ${source.version} · Knowledge version ${snapshot}`, 'meta'),
+    gitProvenance(source.git),
     isPdfSource(source) ? p('Compare each excerpt with the visible text and applicable conditions on the original page before using it for an expected result.', 'meta') : null,
     selected && locations?.[configuredStart - 1] ? p(nativeLocation(locations[configuredStart - 1]), 'meta') : null,
     access === 'retained' ? p('The original copy authorized for retention has been verified.', 'meta') : null,
-    p(launchSession() ? saveFile(`${base}?download`, source.title, 'Download verified original') : link(`${base}?download`, 'Download verified original')),
+    p(launchSession() ? saveFile(`${base}?download`, source.title.split('/').at(-1), 'Download verified original') : link(`${base}?download`, 'Download verified original')),
     canReviewPdfRows || saved ? pdfRowReview(base, project, source, canReviewPdfRows, saved) : null,
     lines.length ? p(`${locations ? 'Reading copy' : 'Original'} · Lines ${focusStart}–${focusEnd} of ${lines.length}`, 'meta') :
       p('No readable source text is available to quote.', 'status problem'),
@@ -527,8 +537,11 @@ function renderSource(project, data, startLine, endLine) {
     el('div', { class: 'source' }, lines.slice(focusStart - 1, focusEnd).map((line, index) => {
       const number = focusStart + index;
       const native = locations?.[number - 1];
+      const span = number === configuredStart && number === configuredEnd && from > 0 &&
+        to >= from && to <= line.length && Number.isSafeInteger(from) && Number.isSafeInteger(to);
+      const value = span ? [line.slice(0, from - 1), el('mark', {}, line.slice(from - 1, to)), line.slice(to)] : line || ' ';
       return el('div', { class: selected && number >= configuredStart && number <= configuredEnd ? 'line selected' : 'line' },
-        el('span', { class: 'meta', title: native ? JSON.stringify(native) : null }, String(number)), el('code', {}, line || ' '));
+        el('span', { class: 'meta', title: native ? JSON.stringify(native) : null }, String(number)), el('code', {}, value));
     })),
     details('Original file integrity', p(`SHA-256 ${source.sha256}`, 'meta'),
       source.upstream ? p(`WeKnora document ID ${source.upstream.documentId}`, 'meta') : null,
@@ -548,12 +561,30 @@ function operationError(operation) {
     recovery ? p([recovery, ' ', setupModel('Open model settings')]) : null);
 }
 
+function searchCoverage(project, run, coverage) {
+  if (!coverage) return null;
+  const { offset, total, selected, nextOffset, documents } = coverage;
+  const issues = documents.filter(item => item.status !== 'searchable').length;
+  const range = selected ? `${offset + 1}–${offset + selected} of ${total}` : '0';
+  return [
+    p(`Search matches · ${range} · ${documents.length} documents checked${issues ? ` · ${issues} with reading or matching limits` : ''}`, 'meta'),
+    nextOffset ? p('More matches are available. Check for exceptions and competing rules before confirming the scope.', 'status') : null,
+    details('Search coverage and limits',
+      p('Matches are candidate passages. Confirm the applicable dates, role and exceptions against the originals. Earlier citations and selected decisions can add further excerpts.', 'meta'),
+      documents.map(item => el('div', { class: 'check-detail' },
+        link(sourceHref(project.id, run.snapshotId, item.documentId), item.title, evidenceTab()),
+        p(`${item.status} · ${item.searchableLines} searchable lines · ${item.excludedLines} excluded · ${item.selected} of ${item.matches} matches on this page`, 'meta'),
+        item.reason ? p(item.reason) : null, item.limitations?.length ? list(item.limitations) : null))),
+  ];
+}
+
 function renderTurn(project, run, turn) {
   const data = turn.result?.data;
   return el('article', { class: 'turn' },
     turn.clarification ? p('Answer to requested details', 'meta') : null,
     turn.retryOf ? p('Retried request', 'meta') : null,
     p(turn.question, 'user message'),
+    searchCoverage(project, run, turn.coverage),
     turn.sources.some(isPdfSource) ? p('This turn includes PDF text excerpts that need a visual check against the original pages.', 'status') : null,
     data?.answer ? p(data.answer, 'message') : operationError(turn),
     data?.findings?.length ? details('Research findings and citations', data.findings.map((finding) =>
@@ -574,12 +605,14 @@ function renderTurn(project, run, turn) {
   );
 }
 
-function renderDesign(project, run) {
+function renderDesign(project, run, status) {
   const confirmation = run.confirmation;
   const design = run.design?.result?.data;
   const review = run.designReview?.result?.data;
   const boundary = run.caseGroup;
   const documentObservation = design?.testCase?.documentObservation;
+  const needsConfirmation = design?.bindingPlan?.status === 'needs_confirmation';
+  const canAuthorize = project.browserSite.pages.length && status.capabilities.browser === 'configured' && !needsConfirmation;
   return section('Case design and independent review',
     boundary ? [p('Test value for this case', 'meta'),
       p(`${boundaryLabels[boundary.position]} · ${boundary.field} = ${boundary.value}`, 'message'),
@@ -621,11 +654,22 @@ function renderDesign(project, run) {
       el('h3', {}, 'Checks and expected results'),
       design.testCase.checks.map((check) => el('article', { class: 'check-detail' },
         el('h4', {}, check.title), p(check.expected, 'message'),
+        check.observation ? p(`Evidence to collect · ${check.observation}`, 'meta message') : null,
         citations(project.id, run.snapshotId, confirmation.sources, check.citations))),
     ] : null,
     operationError(run.designReview),
-    review ? [el('h3', {}, verdicts[review.verdict]), p(review.summary, 'message'),
-      review.findings?.length ? list(review.findings.map(({ issue }) => issue)) : null] : null);
+    review ? [el('h3', {}, review.verdict === 'proceed' && !canAuthorize ? 'Design reviewed' : verdicts[review.verdict]), p(review.summary, 'message'),
+      review.findings?.length ? list(review.findings.map(({ issue }) => issue)) : null,
+      design?.confirmationDigest && review.reviewDigest ? [
+        !run.execution ? p(needsConfirmation ? 'Automation is on hold. The approved save confirmation and same-record lookup are still needed.' :
+          documentObservation ? 'The specified document and field labels must still be verified on the approved page.' :
+            'The browser will locate the record and controls during authorized execution. No screen or result has been verified by this design.', 'meta') : null,
+        details('Design version and checksums', p(`Design SHA-256 ${design.digest}`, 'meta message'),
+          p(`Business expectations SHA-256 ${design.businessDigest}`, 'meta message')),
+        p('The export contains test data, decisions and quoted source material. Keep this file private.', 'meta'),
+        saveFile(`/api/projects/${project.id}/runs/${run.id}/design-export?format=html`, `qa-design-${run.id}.html`, 'Download printable design'),
+        ' ', saveFile(`/api/projects/${project.id}/runs/${run.id}/design-export`, `qa-design-${run.id}.json`, 'Export design as JSON'),
+      ] : null] : null);
 }
 
 function protectedSiteSettings(site) {
@@ -695,10 +739,13 @@ const executionBlockers = {
 };
 
 function renderAuthorization(base, status, run, project) {
+  if (run.design.result.data.bindingPlan?.status === 'needs_confirmation') return null;
+  if (!project.browserSite.pages.length) return section('Connect a site when ready',
+    p(['You can keep this design without a site. To run it, ', link(`#/projects/${project.id}`, 'open the project'),
+      ', set the test site permissions, then reopen this case.']));
   if (!modelReady(status)) return section('Controlled execution', p(['To run this test, ', setupModel(), '.']));
   if (status.capabilities.browser !== 'configured') return section('Controlled execution', p('No test browser is configured.', 'status problem'));
   const { pages } = project.browserSite;
-  if (!pages.length) return section('Controlled execution', p('Return to the project and register a test site first.', 'status problem'));
   const selection = siteOptions(pages);
   const documentObservation = run.design.result.data.testCase.documentObservation;
   const input = selection.querySelector('select');
@@ -937,6 +984,13 @@ function researchControls(project, status, run, pinned, base, recent, latestAnsw
   const context = latestAnswer?.result.data;
   const decisions = (latestAnswer?.decisionIds ?? []).map(id => run.decisionOptions?.find(choice => choice.id === id));
   const currentDecisions = decisions.every(decision => decision && !decision.retraction);
+  const moreForm = recent === latestAnswer && recent?.coverage?.nextOffset && currentDecisions ?
+    form('Research more matches', [
+      modelAgreement(status, 'I authorize sending the next page of matches, previous citations, selected decisions and relevant conversation to this model.'),
+    ], async fields => {
+      await api(`${base}/research`, { previousTurnId, moreFrom: recent.id, ...modelApproval(status, fields.has('allowModel')) });
+      await navigate();
+    }, true) : null;
   const answerForm = context?.questions?.length && latestAnswer.sources.length && currentDecisions
     ? form('Research with this answer', [
       list(context.questions),
@@ -957,7 +1011,7 @@ function researchControls(project, status, run, pinned, base, recent, latestAnsw
       await api(`${base}/research`, { previousTurnId, retryTurnId: recent.id, ...modelApproval(status, fields.has('allowModel')) });
       await navigate();
     }, true) : null;
-  return [retryForm, answerForm,
+  return [retryForm, moreForm, answerForm,
     retryForm || answerForm ? details('Ask a new follow-up question', questionForm) : questionForm];
 }
 
@@ -1038,6 +1092,9 @@ function renderRun(project, status, run) {
     mayUseModel && !run.active && !run.confirmation && complete ? section('Confirm test scope',
       recent !== complete ? p('The latest request did not complete. Retry it above, or explicitly confirm a scope using the last completed response.', 'status') : null,
       form('Confirm and generate cases', [
+        project.browserSite.site?.login ? el('label', {}, 'Design basis', el('select', { name: 'designMode' },
+          el('option', { value: 'requirements' }, 'Business requirements only'),
+          el('option', { value: 'registered' }, 'Read a registered starting document with known labels and sign-in'))) : null,
         field('Scope to verify', 'scope', { required: '', maxlength: '5000', placeholder: 'Describe the conditions, test data and basis for the expected results.' }, 'textarea'),
         !run.rerun ? el('label', {}, 'Case coverage', el('select', { name: 'coverage' },
           el('option', { value: 'single' }, 'One case'),
@@ -1045,7 +1102,7 @@ function renderRun(project, status, run) {
         selectionOfDecisions(run, 'Business decisions to use in the design'),
         el('fieldset', {}, el('legend', {}, 'Select sources that support this scope'),
           complete.sources.map((source) => el('div', { class: 'check-detail' },
-            checkbox(`${source.title} · v${source.version} · lines ${source.locator.startLine}–${source.locator.endLine}`,
+            checkbox(`${source.title} · v${source.version} · lines ${source.locator.startLine}–${source.locator.endLine}${columnCaption(source.locator)}`,
               'sources', { value: source.id }),
             p(source.text, 'meta message'),
             isPdfSource(source) ? [
@@ -1058,12 +1115,13 @@ function renderRun(project, status, run) {
         await api(`${base}/design`, {
           turnId: complete.id, previousTurnId: recent.id, sourceIds: fields.getAll('sources'), scope: fields.get('scope'), confirm: fields.has('confirm'),
           checkedPdfSourceIds: fields.getAll('checkedPdfSources'),
+          designMode: fields.get('designMode') ?? 'requirements',
           decisionIds: fields.getAll('decisions'), coverage: fields.get('coverage') ?? 'single',
           ...modelApproval(status, fields.has('confirm')),
         });
         await navigate();
       })) : null,
-    run.boundaryDesign ? boundaryStudy(project, run) : run.confirmation ? renderDesign(project, run) : null,
+    run.boundaryDesign ? boundaryStudy(project, run) : run.confirmation ? renderDesign(project, run, status) : null,
     mayUseModel && !run.active && run.confirmation ? repairDesign(project, status, run, base) : null,
     mayUseModel && !run.active && run.design?.result && !run.rerun ?
       section('Revise case',
@@ -1155,7 +1213,7 @@ async function navigate({ polling = false } = {}) {
       const data = await api(`${base}/snapshots/${recordId}/sources/${documentId}`);
       if (token !== navigation) return;
       const params = new URLSearchParams(query);
-      renderSource(project, data, params.get('start'), params.get('end'));
+      renderSource(project, data, params.get('start'), params.get('end'), Number(params.get('from')), Number(params.get('to')));
     } else {
       renderProject(project, status);
     }

@@ -2,7 +2,7 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { digest, requireCurrentDesign } from '../../engine/contracts.mjs';
-import { isCurrentSourceReader, sha256, sourceLines } from '../../knowledge/index.mjs';
+import { excerptText, isCurrentSourceReader, sha256, sourceLines } from '../../knowledge/index.mjs';
 import { caseSourceReferences, isCase } from './cases.mjs';
 import { RequestError } from './errors.mjs';
 import { reportHtml, reportLabels } from './report-html.mjs';
@@ -120,7 +120,8 @@ function locatorFrom(view, lines, text) {
     ...(typeof position.sheet === 'string' ? { sheet: text(position.sheet, 100) } : {}),
     ...Object.fromEntries(['page', 'paragraph', 'table', 'row'].filter(k => Number.isSafeInteger(position[k])).map(k => [k, position[k]])),
   } : undefined;
-  return { startLine, endLine, ...(native?.kind ? { native } : {}) };
+  return { startLine, endLine, ...(lines.startColumn ? { startColumn: lines.startColumn, endColumn: lines.endColumn } : {}),
+    ...(native?.kind ? { native } : {}) };
 }
 
 function accessDenied(error) {
@@ -129,6 +130,7 @@ function accessDenied(error) {
 
 async function readSource({ root, snapshot, run, document, projectKnowledge }) {
   if (!snapshot || !document) return { state: 'missing' };
+  if (document.git?.privateAccess) return { state: 'withheld', withhold: true };
   let access;
   try {
     access = await projectKnowledge.open(run.projectId, snapshot, document, undefined, { share: true });
@@ -170,21 +172,33 @@ function citationRecord(reference, anchors, sourceReads, snapshot, text) {
   basis.state = entry.state;
   if (entry.withhold) return basis;
   const source = snapshot?.sources.find(({ id }) => id === pinned.documentId);
-  if (!source || source.version !== pinned.version || source.sha256 !== pinned.sha256) return { state: 'mismatch' };
+  if (!source || source.version !== pinned.version || source.sha256 !== pinned.sha256 ||
+      digest(pinned.git ?? null) !== digest(source.git ?? null)) return { state: 'mismatch' };
   Object.assign(basis, {
     title: text(source.title, 180),
     version: typeof pinned.version === 'number' ? pinned.version : text(pinned.version, 100),
     originalSha256: source.sha256,
-    locator: locatorFrom(view ?? {}, { startLine, endLine }, text),
+    locator: locatorFrom(view ?? {}, reference.locator, text),
   });
+  if (source.git) {
+    const git = source.git;
+    basis.git = { provider: text(git.provider), host: text(git.host), commit: text(git.commit), blob: text(git.blob),
+      importedAt: validDate(git.importedAt),
+      repository: text(git.repository, 500), repositoryId: text(git.repositoryId),
+      ref: text(git.ref, 255), path: text(git.path, 1024) };
+    basis.reader = { tool: text(source.reader.tool), version: text(source.reader.version) };
+  }
   if (!view) return basis;
-  const lines = view.lines.slice(startLine - 1, endLine).join('\n');
-  const anchorLines = view.lines.slice(pinned.locator.startLine - 1, pinned.locator.endLine).join('\n');
-  if (typeof reference.quote !== 'string' || !reference.quote.trim() || !lines.includes(reference.quote) ||
+  const lines = excerptText(view.lines, reference.locator);
+  const anchorLines = excerptText(view.lines, pinned.locator);
+  if (typeof reference.quote !== 'string' || !reference.quote.trim() || !lines?.includes(reference.quote) ||
+      (pinned.locator.startColumn && !(reference.locator.startColumn >= pinned.locator.startColumn &&
+        reference.locator.endColumn <= pinned.locator.endColumn && lines === reference.quote)) ||
       pinned.text !== anchorLines || (pinned.evidence?.excerptSha256 && pinned.evidence.excerptSha256 !== sha256(anchorLines))) {
     return { ...basis, state: 'mismatch' };
   }
-  return { ...basis, quote: text(reference.quote) };
+  const quote = text(reference.quote);
+  return { ...basis, quote, ...(source.git && quote === reference.quote ? { quoteSha256: sha256(quote) } : {}) };
 }
 
 async function readEvidence(root, run, row, selected, withheld, text) {

@@ -204,6 +204,15 @@ For an observation limited to a starting document, freeze the displayed heading 
 
 The approved sign-in is verified before the document is observed. A step-only revision carries forward that approval binding and still needs its own design review. The review input indicates whether the binding exists while keeping local sign-in configuration private. This uses the existing saved case and evidence formats.
 
+## Source preview decisions
+
+The [tester guide](../testing-your-own-app.md) follows these decisions from the first requirement to a reopened result. The records describe the implemented scope and evidence still needed for broader claims.
+
+- [ADR-036 · Design from requirements before connecting a site](036-document-first-design.md)
+- [ADR-037 · Import selected Git documents at an immutable commit](037-git-requirements.md)
+- [ADR-038 · Bind existing records and issued references at execution](038-read-only-record-evidence.md)
+- [ADR-039 · Bind browser actions to current visible context](039-browser-observation-context.md)
+
 ## Maintenance
 
 Use the [engineering lessons](../lessons.md) to choose regression checks. Keep evidence for the tested build, environment, failures, repairs and unverified capabilities in private records. Public documentation carries the reviewed lessons that apply more broadly.

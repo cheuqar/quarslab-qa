@@ -38,7 +38,8 @@ function caseEntries(project, cases, selected) {
   return list(cases.map((entry) => el('div', { class: 'check-detail' },
     selected && !entry.active ? caseChoice(entry, selected) : null,
     link(runHref(project, entry.id), caseEntryName(entry)),
-    p(`Knowledge version ${entry.version ?? 'unverified'} · ${caseStatus(entry.status)} · ${date(entry.createdAt)}`, 'meta'),
+    p(`Knowledge version ${entry.version ?? 'unverified'} · ${entry.status === 'proceed' &&
+      (!project.browserSite?.pages.length || entry.bindingStatus === 'needs_confirmation') ? 'Design reviewed' : caseStatus(entry.status)} · ${date(entry.createdAt)}`, 'meta'),
     entry.rerun ? p(link(comparisonHref(project, entry.id), 'Compare results'), 'meta') : null,
     entry.parentRunId ? p(link(runHref(project, entry.parentRunId), 'Previous version'), 'meta') : null,
     entry.successors.length ? p(caseSuccessors(project, entry), 'meta') : null)), 'entries');

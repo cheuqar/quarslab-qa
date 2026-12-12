@@ -21,7 +21,8 @@ export const observationScopeLabels = Object.freeze({
 
 export function needsBrowserJournal(plan, review) {
   return Boolean(review?.conditions?.readContext?.length || (plan?.sameRecordLookup && review &&
-    (review.readbackFields?.length || (review.verdict === 'pass' && plan.sameRecordLookup.readbackCheckId === review.checkId))));
+    (review.readbackFields?.length || (review.verdict === 'pass' && (plan.sameRecordLookup.readbackCheckId === review.checkId
+      || plan.sameRecordLookup.binding === 'issued_reference' && plan.sameRecordLookup.saveCheckId === review.checkId)))));
 }
 
 export function checkProofScope({ design, designReview, execution, check, review, result }) {

@@ -1,50 +1,62 @@
 # quarslab QA Personal Edition
 
-Use QA Hub in your browser to turn business rules into test cases, review the cases and run them against a site you are authorized to test. Each run keeps the source versions, expected results, observed evidence and review together so you can check the result later.
+**Turn a business rule into a browser test you can check later.**
 
-**Public source preview** · Project owner **Eurybia Technology Limited** · [MPL-2.0](LICENSE)
+A meal policy says “over HK$300.” The form rejects exactly HK$300. Is the form wrong? QA Hub keeps the rule, the test you approved, what the browser saw and the review in one place. You can design the check before the site is ready.
 
-[Choosing a QA tool](docs/choosing-a-qa-tool.md) compares Personal Edition with enterprise platforms, self-hosted projects and coding-agent QA skills.
+**Source preview** · [Test your own app](docs/testing-your-own-app.md) · [Import from GitHub or GitLab](docs/knowledge/git-requirements.md) · [MPL-2.0](LICENSE) · Project owner **Eurybia Technology Limited**
 
 ## Start from source
 
-Install a supported [Node.js](https://nodejs.org/) LTS release (22.13 or newer) with npm. Download and extract the source ZIP from GitHub, or clone the repository with Git. Open Terminal on macOS or Windows PowerShell in the source folder and run
+Install a supported [Node.js](https://nodejs.org/) LTS version (22.13 or newer) with npm. Download and extract this repository’s source ZIP or clone it. Open Terminal on macOS or PowerShell on Windows in the folder containing `personal` and run
 
 ```sh
 node personal/start-source.mjs
 ```
 
-The first launch downloads pinned browser tools and Chromium, opens QA Hub in your browser and starts the local practice site. Stop it with Ctrl+C in the terminal or run `node personal/start-source.mjs stop` from the same source folder. See the [source guide](docs/source-quickstart.md) for Windows setup, data folders and manual startup. You can also [build the personal package on a Mac](personal/README.md#build-a-private-preview). Operators can use the [Linux Compose recipe](deploy/README.md).
+The first launch needs internet access to download pinned browser tools and Chromium. It starts a local practice site, a browser worker and QA Hub. If the browser stays closed, open the Hub address printed in the terminal. To stop, press Ctrl+C or run `node personal/start-source.mjs stop`. Use the same command, profile and ports to reopen your projects. See [setup, sign-in and backup](docs/source-quickstart.md).
 
-Mac and Windows are the personal edition's target platforms. The native launcher has been exercised on Apple silicon. The Windows x64 source launcher has been tested on Windows Server 2025 with a standard user account and automated Chromium. Windows 11 desktop launch and the Intel Mac installer still need native testing. This release publishes source, with browser and runtime dependencies obtained from their upstream distributions.
+**Without a model**, create a project, inspect source documents or reopen saved evidence. **For research, design, review and execution**, [connect a model](personal/README.md#model-settings) and check the destination and data before you approve a request. A local Hub can send excerpts, test data and browser observations to an external model. Provider charges may apply.
+
+## Choose where to start
+
+| Your task | First step | What to check |
+| --- | --- | --- |
+| Try a complete example | [Create a practice project](#try-the-meal-expense-exercise) | Compare three amounts, then reopen a saved draft by its issued ID. |
+| Write tests before a site exists | [Import requirements and ask a question](docs/testing-your-own-app.md#design-a-test-without-a-site) | Check citations, exceptions and the separate design review. Download the design as printable HTML or JSON. |
+| Review a policy change | [Select documents from GitHub.com or GitLab.com](docs/knowledge/git-requirements.md) | Check the pinned commit and paths. Refresh manually to see changes and cases to revisit. |
+| Test an existing record | [Connect an approved test site](docs/testing-your-own-app.md#connect-a-site-and-start-read-only) | Look for the right record and field in the browser evidence, including when several rows have an **Open** button. |
 
 ## Try the meal expense exercise
 
-1. With the practice site running, open **Try the meal expense exercise** in QA Hub, review the allowed actions and choose **Create practice project**. Open the [expense draft policy](examples/expenses/knowledge/expense-policy.md) and find the rule for a Meal expense at HK$300.00 and HK$300.01. If you used an earlier preview, create a fresh practice project to pick up the current site permissions and policy.
-2. Open **Start new research** and choose **Use the practice question**. Connect a model in **Model settings**, review the destination and approve sending the synthetic question and sources. Open the citations to verify the rule. If QA Hub asks for missing details, answer in the run. It checks the answer against the original sources and keeps earlier findings that still apply.
-3. Confirm a scope that covers one boundary, such as saving a Meal expense at HK$299.99 with a blank business explanation. Select the applicable sources and choose **Confirm and generate cases**. Review the steps, expected results and independent design review. If case design needs your answer, save it to generate a linked version under the same scope.
-4. When the case is **Ready to run**, review the site, data and actions in **Authorize and run**. Approve saving one new synthetic draft. After a successful save, the browser agent leaves the confirmation page and uses **Find a draft**, the issued **Draft ID** and **Find draft** to verify the same record and its saved fields. If the site differs from the rule, review the observed mismatch. If the save outcome is unknown, check the site before starting another run.
-5. Open the run results and check the expectation, observations and original evidence. Save the run link. Stop and restart QA Hub with the same data directory and URL, sign in, then reopen the run from your project or saved link.
+1. In **Try the meal expense exercise**, review the allowed actions and choose **Create practice project**. Open the [expense draft policy](examples/expenses/knowledge/expense-policy.md). Use a new practice project to pick up the current policy and site permissions.
+2. In **Start new research**, choose **Use the practice question**. Check the model destination, approve sending the synthetic question and sources, and open the cited rule. If QA Hub asks for details, answer in the run.
+3. For a first save, use **One case** for a Meal expense of HK$299.99 with a blank explanation. Select the applicable excerpts and choose **Confirm and generate cases**. Review the proposed data, steps, expected results and independent design review. To explore the boundary, start another research run and choose **Three threshold cases (below, at and above)**.
+4. When the case is **Ready to run**, check the start page, permitted actions and data. For the save exercise, allow one new synthetic draft and the same-record lookup. Choose **Authorize and run**. Check that the browser leaves the confirmation, uses **Find a draft** with the issued **Draft ID**, then reopens that draft. If the save outcome is unknown, verify it before trying again.
+5. Open the observations for each check. Compare them with the original expectation. Save the run link, stop and restart QA Hub, then reopen the run through the project or saved link.
 
 <details>
 <summary>Check your practice results</summary>
 
-- **HK$299.99.** The policy permits a blank explanation. The practice site can save the draft and reopen it by its issued ID. Check identity and saved values in the evidence before accepting the result.
-- **HK$300.00.** The policy also permits a blank explanation at the boundary. The practice site rejects this submission, which is the exercise's intentional discrepancy. Finding the mismatch completes that QA check. A rejection message shows what the site displayed. A saved-record claim needs separate evidence.
-- **HK$300.01.** The policy requires an explanation. A visible rejection on a blank explanation matches the expected form behavior.
+| Meal with a blank explanation | What the policy says | What to look for |
+| --- | --- | --- |
+| HK$299.99 | A blank explanation is allowed. | Check the same draft ID and saved fields after reopening. |
+| HK$300.00 | A blank explanation is still allowed. | The practice site deliberately rejects it. Finding this difference is a useful QA result. |
+| HK$300.01 | An explanation is required. | A visible rejection matches the rule. A message alone cannot establish whether the server stored a record. |
 
 </details>
 
-For a second exercise, [test a Harbor Fern decision letter](docs/harbor-fern-claims-lab.md). The walkthrough starts with a fresh fictional claim and follows a cited policy rule through independent review and browser evidence. After practice, [set up a separate project](personal/README.md#try-your-first-case-and-switch-to-your-own-site) with your own approved test site and source documents. When a rule changes, [rerun selected cases, compare results and preview a report](personal/README.md#rerun-cases-and-share-a-report).
+For a different workflow, try the [workshop lending site](examples/loans/README.md) or [read a fictional decision letter](docs/harbor-fern-claims-lab.md). The [earlier decision-letter retest](docs/harbor-fern-qa-hub-011-retest.md) documents the behavior of version 0.1.1.
 
-See the [QA Hub 0.1.1 decision-letter retest](docs/harbor-fern-qa-hub-011-retest.md) for results and evidence from both fixture profiles.
+## What the preview covers
 
-## Models and source documents
+- **Sources.** Use UTF-8 text, Markdown, CSV, DOCX and XLSX. Text PDFs need [additional tools](docs/knowledge/native-source-reading.md). You can also connect an [existing WeKnora service](personal/README.md#optional-weknora-connection). Public imports from both hosted Git services have been exercised. Private grants have been tested with simulated services.
+- **Browser.** Give the worker approved pages and actions. It can use visible headings, labeled fields, rows and supported controls. A missing record ID or competing field labels can leave a check unresolved. Signed-in pages run with JavaScript disabled. See [site requirements and limits](docs/testing-your-own-app.md#where-the-browser-can-help).
+- **Models.** OpenCode Go has been exercised with a [signed-in CLI](docs/source-quickstart.md#use-an-existing-opencode-go-cli-session). Live dispatch with a Personal API key entered in the Hub still needs verification. Ollama and vLLM connections are experimental.
+- **Platforms.** Earlier launcher checks covered Apple silicon and a standard account on Windows Server 2025 x64. Windows 11 desktop and Intel Mac setup still need native verification. This preview provides source. [Private archive builds](personal/README.md#build-a-private-preview) and [Linux Compose](deploy/README.md) have separate setup instructions.
 
-You can prepare a project, import documents and reopen saved evidence before connecting a model. Research, design, independent review and browser-agent runs require a working connection and consent for the data sent. Live OpenCode Go use has been exercised through a previously signed-in OpenCode CLI. Live dispatch from an ordinary Personal API key entered in QA Hub is pending. Ollama and vLLM connections are experimental. See [model setup and retries](personal/README.md#model-settings).
-
-QA Hub can read UTF-8 text, CSV, Word and Excel. PDF reading needs additional tools. For larger collections, you can connect an existing WeKnora service. See the [source reading guide](docs/knowledge/native-source-reading.md) and [WeKnora setup](personal/README.md#optional-weknora-connection).
+Local browser checks with synthetic applications and scripted model replies exercise the new workflow. They do not establish how reliably a live model can navigate an unfamiliar site.
 
 ## Documentation
 
-[Test site setup and tester guide](personal/README.md) · [Contributor and release guide](CONTRIBUTING.md) · [QA terminology](CONTEXT.md) · [Architecture decisions](docs/adr/README.md) · [Third-party notices](NOTICE.md)
+[Site setup](personal/README.md#test-your-own-site) · [Reruns and reports](personal/README.md#rerun-cases-and-share-a-report) · [Choosing a QA tool](docs/choosing-a-qa-tool.md) · [Terminology](CONTEXT.md) · [Architecture decisions](docs/adr/README.md) · [Engineering lessons](docs/lessons.md) · [Contributing](CONTRIBUTING.md) · [Notices](NOTICE.md)

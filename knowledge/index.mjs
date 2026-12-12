@@ -183,59 +183,176 @@ export function containsSearchTerms(text, question) {
   return terms(text).some((term) => query.has(term));
 }
 
-export async function findExcerpts(root, snapshot, question, load = (source) => readSourceView(root, source)) {
+// Keep the model-facing page size unchanged. More results require a separate, explicit request.
+export const researchPageSize = 12;
+const excerptLength = 3500;
+const aliases = [
+  ['limit', 'limits', 'maximum', 'cap', 'threshold', '上限', '限額'],
+  ['exception', 'exceptions', 'exemption', 'exempt', 'except', 'unless', '例外', '豁免'],
+  ['recipient', 'payee', '收款人'], ['approve', 'approval', 'approved', '批准', '審批'],
+  ['mandatory', 'required', 'require', 'requires', '必須', '必填'],
+  ['refund', 'refunds', '退款'], ['fee', 'fees', '費用'],
+];
+const equivalent = new Map(aliases.flatMap(group => group.map(word => [word, group])));
+const exception = /\b(?:except(?:ion|ions)?|unless|exempt(?:ion|ions)?|however|overrid(?:e|es)|does not apply|notwithstanding|waived?)\b|例外|除非|豁免|不適用/iu;
+
+function relevance(question) {
   const query = terms(question);
+  const weights = new Map();
+  for (const term of query) {
+    for (const alias of equivalent.get(term) ?? []) if (!weights.has(alias)) weights.set(alias, 0.65);
+    weights.set(term, 1);
+  }
+  return text => {
+    const matched = new Map();
+    for (const word of terms(text)) {
+      const weight = weights.get(word);
+      if (!weight) continue;
+      const key = equivalent.get(word)?.[0] ?? word;
+      matched.set(key, Math.max(matched.get(key) ?? 0, weight));
+    }
+    return [...matched.values()].reduce((sum, value) => sum + value, 0);
+  };
+}
+
+// A long line stays one original line. Columns are one-based, inclusive UTF-16 positions.
+export function excerptText(lines, { startLine, endLine, startColumn, endColumn }) {
+  if (!Number.isSafeInteger(startLine) || !Number.isSafeInteger(endLine) ||
+      startLine < 1 || endLine < startLine || endLine > lines.length) return;
+  if (startColumn === undefined && endColumn === undefined) return lines.slice(startLine - 1, endLine).join('\n');
+  if (startLine !== endLine || !Number.isSafeInteger(startColumn) || !Number.isSafeInteger(endColumn) ||
+      startColumn < 1 || endColumn < startColumn || endColumn > lines[startLine - 1].length) return;
+  return lines[startLine - 1].slice(startColumn - 1, endColumn);
+}
+
+function* windows(line) {
+  if (line.length <= excerptLength) {
+    yield { text: line };
+    return;
+  }
+  // Overlap protects a word or short condition that crosses a cut. Never split a surrogate pair.
+  const edge = i => /[\uDC00-\uDFFF]/u.test(line[i]) ? i - 1 : i;
+  for (let from = 0; from < line.length;) {
+    const end = edge(Math.min(line.length, from + excerptLength));
+    yield { text: line.slice(from, end), columns: { startColumn: from + 1, endColumn: end } };
+    if (end === line.length) break;
+    from = edge(end - 240);
+  }
+}
+
+function candidateRanges(source, view, score, identifier, coverage) {
+  const { lines, locations } = view;
+  const title = score(source.title);
+  const first = lines.findIndex((line, i) => line.trim() && (!locations || locations[i]));
+  const short = !locations && lines.length <= excerptLength && lines.join('\n').length <= excerptLength;
+  const matches = [];
+  const nearby = [];
+  let sectionScore = 0;
+  for (const [index, line] of lines.entries()) {
+    if (!line.trim()) continue;
+    if (locations && !locations[index]) {
+      // The CSV header is included in each verified row, never a separate rule.
+      if (!(index === 0 && view.tool === 'csv-records')) coverage.excludedLines++;
+      continue;
+    }
+    coverage.searchableLines++;
+    const heading = !locations && /^\s*#{1,6}\s/u.test(line);
+    if (heading) sectionScore = score(line);
+    for (const { text, columns } of windows(line)) {
+      if (!text.trim()) continue;
+      const direct = identifier ? Number(text.includes(identifier)) : score(text);
+      const isException = !identifier && exception.test(text);
+      const candidate = { index, columns, score: direct + title * 0.3 };
+      if (direct || !identifier && title && index === first && (!columns || columns.startColumn === 1)) {
+        if (isException) candidate.score += 1;
+        matches.push(candidate);
+      } else if (isException || sectionScore && !heading) {
+        // A heading or nearby match helps discovery. The evidence remains the exact local passage.
+        nearby.push({ ...candidate, sectionScore, isException });
+      }
+    }
+  }
+  if (identifier && locations && matches.length > 1) {
+    coverage.ambiguous = matches.length;
+    coverage.reason = 'This identifier occurs in several locations. Add the row, region or another distinguishing term.';
+    return [];
+  }
+  if (!matches.length) return [];
+  if (short) return [{ source, view, start: 0, end: lines.length, score: Math.max(...matches.map(row => row.score)) }];
+  const directMatches = new Map(matches.map(({ index, score }) => [index, score]));
+  for (const row of nearby) {
+    let localScore = 0;
+    if (row.isException) {
+      for (let i = row.index - 8; i <= row.index + 8; i++) localScore = Math.max(localScore, directMatches.get(i) ?? 0);
+    }
+    if (localScore || row.sectionScore) {
+      row.score = Math.max(localScore, row.sectionScore) * (row.isException ? 0.95 : 0.5);
+      matches.push(row);
+    }
+  }
+  const taken = new Set();
+  const ranges = [];
+  for (const { index, columns, score } of matches.sort((a, b) => b.score - a.score)) {
+    if (taken.has(index)) continue;
+    let start = index;
+    let end = index + 1;
+    if (!locations && !columns) {
+      start = Math.max(0, index - 2);
+      end = Math.min(lines.length, index + 3);
+      if (lines.slice(start, end).reduce((size, line) => size + line.length + 1, -1) > excerptLength) {
+        start = index;
+        end = index + 1;
+      }
+    }
+    if (!columns) for (let i = start; i < end; i++) taken.add(i);
+    ranges.push({ source, view, start, end, columns, score });
+  }
+  return ranges;
+}
+
+export async function searchExcerpts(root, snapshot, question, { offset = 0, load = source => readSourceView(root, source) } = {}) {
+  const score = relevance(question);
+  const identifier = /^[A-Z][A-Z0-9_-]{5,}$/u.test(question.trim()) ? question.trim() : null;
+  const documents = [];
   const ranked = [];
-  const excerptLimit = 3500;
   for (const source of snapshot.sources) {
-    if (!isCurrentSourceReader(source)) continue;
-    const { lines, locations } = await load(source);
-    const titleMatches = terms(source.title).filter((word) => query.includes(word)).length;
-    const firstContent = lines.findIndex((line) => line.trim());
-    const shortDocument = !locations && lines.join('\n').length <= excerptLimit;
-    for (const [index, line] of lines.entries()) {
-      if (!line.trim() || line.length > excerptLimit || (locations && !locations[index])) continue;
-      const words = terms(line);
-      const score = query.filter((word) => words.includes(word)).length;
-      if (!score && !(titleMatches && index === firstContent)) continue;
-      ranked.push({ source, lines, locations, index, shortDocument, score: score + titleMatches * 0.3 });
+    const info = { documentId: source.id, title: source.title, searchableLines: 0, excludedLines: 0, matches: 0, selected: 0 };
+    documents.push(info);
+    if (!isCurrentSourceReader(source)) {
+      info.status = 'excluded';
+      info.reason = 'Update this reading copy before using it in a new case.';
+      continue;
     }
+    const view = await load(source);
+    info.limitations = view.limitations ?? [];
+    const matches = candidateRanges(source, view, score, identifier, info);
+    info.matches = matches.length;
+    info.status = info.ambiguous ? 'ambiguous' : !info.searchableLines ? 'excluded' :
+      info.excludedLines || info.limitations.length ? 'partial' : 'searchable';
+    if (!info.searchableLines) info.reason = 'No text with a verified location. Check the original or provide a readable copy.';
+    matches.forEach((match, rank) => ranked.push({ ...match, rank, info }));
   }
-  const results = [];
-  const repeats = new Map();
-  const bareIdentifier = /^[A-Z][A-Z0-9_-]{5,}$/u.test(question);
-  const identity = (source, line) => bareIdentifier ? source.id : line;
-  for (const { source, lines, index, locations } of ranked) {
-    if (!locations) continue;
-    const key = identity(source, lines[index]);
-    repeats.set(key, (repeats.get(key) ?? 0) + 1);
-  }
-  ranked.sort((a, b) => b.score - a.score);
-  for (const { source, lines, locations, index, shortDocument } of ranked) {
-    if (locations && repeats.get(identity(source, lines[index])) !== 1) continue;
-    if (results.some((entry) => entry.documentId === source.id &&
-        entry.locator.startLine <= index + 1 && entry.locator.endLine >= index + 1)) continue;
-    // A matched short source fits in one excerpt with its complete paragraph context and original line numbers.
-    let start = shortDocument ? 0 : Math.max(0, index - 2);
-    let end = shortDocument ? lines.length : Math.min(lines.length, index + 3);
-    if (locations || lines.slice(start, end).join('\n').length > excerptLimit) {
-      start = index;
-      end = index + 1;
-    }
-    results.push({
-      id: `S${results.length + 1}`,
-      documentId: source.id,
-      version: source.version,
-      title: source.title,
-      locator: { startLine: start + 1, endLine: end },
-      text: lines.slice(start, end).join('\n'),
-      sha256: source.sha256,
-      ...(locations ? {
-        evidence: { kind: 'verified-reading-view', locations: locations.slice(start, end),
-          excerptSha256: sha256(lines.slice(start, end).join('\n')) },
+  // Keep a strong hit from a competing source visible even when one document repeats the same term.
+  ranked.sort((a, b) => Number(!b.rank) - Number(!a.rank) || b.score - a.score || a.rank - b.rank);
+  const sources = ranked.slice(offset, offset + researchPageSize).map(({ source, view, start, end, columns, info }, index) => {
+    info.selected++;
+    const locator = { startLine: start + 1, endLine: end, ...columns };
+    const text = excerptText(view.lines, locator);
+    return {
+      id: 'S' + (index + 1), documentId: source.id, version: source.version, title: source.title,
+      locator, text, sha256: source.sha256,
+      ...(source.git ? { git: source.git } : {}),
+      ...(view.locations || columns ? {
+        evidence: { kind: view.locations ? 'verified-reading-view' : 'verified-original',
+          ...(view.locations ? { locations: view.locations.slice(start, end) } : {}), excerptSha256: sha256(text) },
       } : {}),
-    });
-    if (results.length === 12) break;
-  }
-  return results;
+    };
+  });
+  const next = offset + sources.length;
+  return { sources, coverage: { offset, total: ranked.length, selected: sources.length,
+    ...(next < ranked.length ? { nextOffset: next } : {}), documents } };
+}
+
+export async function findExcerpts(root, snapshot, question, load) {
+  return (await searchExcerpts(root, snapshot, question, { load })).sources;
 }

@@ -262,7 +262,7 @@ async function createPassword(file) {
   }
 }
 
-async function start(profile, filename, port, demoPort, goConfig) {
+async function start(profile, filename, port, demoPort, goConfig, gitConfig) {
   const release = JSON.parse(await readFile(join(bundle, 'runtime', 'release.json'), 'utf8'));
   if (release.platform !== process.platform + '-' + process.arch || 'v' + release.node !== process.version) {
     fail('Open quarslab QA from the original bundle for your operating system and processor.');
@@ -277,6 +277,7 @@ async function start(profile, filename, port, demoPort, goConfig) {
     if (!info.tree || info.tree !== release.tree) fail('Another version is using this profile. Run Stop QA before opening the new version.');
     if (options.includes('--demo') && !info.demo) fail('Run Stop QA before opening Start QA Demo.');
     if (goConfig !== undefined) fail('This profile is already running. Run Stop QA before starting with --go-config.');
+    if (gitConfig !== undefined) fail('This profile is already running. Run Stop QA before starting with --git-config.');
     await publish(info, async () => {
       const response = await askController(status, '/open', 'POST');
       if (!response.ok) fail('Automatic sign-in is unavailable.');
@@ -384,6 +385,7 @@ async function start(profile, filename, port, demoPort, goConfig) {
     const ready = launchChild('QA Hub', 'apps/hub/start.mjs', {
       ASTRA_HUB_HOST: loopback, ASTRA_HUB_PORT: String(port), ASTRA_HUB_ORIGIN: origin,
       ASTRA_DATA_DIR: join(profile, 'workspace'), ASTRA_HUB_PASSWORD_FILE: passwordFile,
+      ...(gitConfig ? { ASTRA_GIT_CONFIG_FILE: gitConfig } : {}),
       ASTRA_BROWSER_TOKEN: browserToken, ASTRA_BROWSER_ENDPOINT: localURL(workerPort),
       ...Object.fromEntries(['ASTRA_PDF_POPPLER_DIR', 'ASTRA_PDF_PYTHON']
         .filter((key) => process.env[key]).map((key) => [key, process.env[key]])),
@@ -422,11 +424,15 @@ async function start(profile, filename, port, demoPort, goConfig) {
 async function main() {
   const goOptions = options.filter(value => value.startsWith('--go-config='));
   const goConfig = goOptions[0]?.slice('--go-config='.length);
-  if (!['start', 'stop'].includes(command) || goOptions.length > 1 || (command === 'stop' && goOptions.length)
+  const gitOptions = options.filter(value => value.startsWith('--git-config='));
+  const gitConfig = gitOptions[0]?.slice('--git-config='.length);
+  if (!['start', 'stop'].includes(command) || goOptions.length > 1 || gitOptions.length > 1 ||
+      (command === 'stop' && (goOptions.length || gitOptions.length))
       || options.some(value => !['--demo', '--no-open'].includes(value) && !/^--(?:demo-)?port=\d{1,5}$/u.test(value)
-        && !value.startsWith('--go-config='))) {
-    fail('Usage: Start QA [--demo] [--no-open] [--port=3080] [--demo-port=3082] [--go-config=<absolute path>] or Stop QA.');
+        && !value.startsWith('--go-config=') && !value.startsWith('--git-config='))) {
+    fail('Usage: Start QA [--demo] [--no-open] [--port=3080] [--demo-port=3082] [--go-config=<absolute path>] [--git-config=<absolute path>] or Stop QA.');
   }
+  if (gitConfig !== undefined && !isAbsolute(gitConfig)) fail('Use an absolute path to your private Git settings.');
   if (goConfig !== undefined && !isAbsolute(goConfig)) fail('Use an absolute path to your private OpenCode CLI settings.');
   const port = Number(options.find(value => value.startsWith('--port='))?.slice('--port='.length) ?? 3080);
   const demoPort = Number(options.find(value => value.startsWith('--demo-port='))?.slice('--demo-port='.length) ?? 3082);
@@ -445,7 +451,7 @@ async function main() {
   }
   const filename = join(profile, 'running.json');
   if (command === 'stop') await stop(filename);
-  else await start(profile, filename, port, demoPort, goConfig);
+  else await start(profile, filename, port, demoPort, goConfig, gitConfig);
 }
 
 main().catch(error => {

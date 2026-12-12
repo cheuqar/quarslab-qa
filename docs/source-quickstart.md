@@ -6,7 +6,9 @@ Install a supported Node.js LTS release (22.13 or newer) with npm. Open Terminal
 node personal/start-source.mjs
 ```
 
-The first launch needs internet access for upstream downloads. The launcher starts the browser worker, the local practice site and QA Hub, then opens the Hub in your browser. Use Ctrl+C or `node personal/start-source.mjs stop` to stop the services. To try it, follow the [meal expense exercise](../README.md#try-the-meal-expense-exercise). The next launch can reuse downloads for the same source version. For a standalone archive, see the [personal package build](../personal/README.md#build-a-private-preview).
+The first launch needs internet access for upstream downloads. The launcher starts the browser worker, the local practice site and QA Hub, then opens the Hub in your browser. Use Ctrl+C or `node personal/start-source.mjs stop` to stop the services. The next launch can reuse downloads for the same source and Node.js version. For a standalone archive, see the [personal package build](../personal/README.md#build-a-private-preview).
+
+Try the [meal expense exercise](../README.md#try-the-meal-expense-exercise) or [design a test before connecting your own site](testing-your-own-app.md#design-a-test-without-a-site). You can [import public GitHub or GitLab documents](knowledge/git-requirements.md) without installing Git or connecting a model. Private reads require a separate [protected grant](knowledge/git-requirements.md#optional-private-access). Never pass a token on the command line.
 
 ### Windows x64
 

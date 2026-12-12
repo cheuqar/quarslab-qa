@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isCurrentSourceReader, readOriginal, sha256 } from '../../knowledge/index.mjs';
 import { caseSourceReferences } from './cases.mjs';
+import { createGitImports } from './git-import.mjs';
 import { RequestError } from './workflow.mjs';
 
 const token = /^[a-zA-Z0-9_-]{1,100}$/u;
@@ -32,7 +33,7 @@ export function assertSourceAccess(project, snapshot, source) {
   }
 }
 
-export function createProjectKnowledge(store, client) {
+export function createProjectKnowledge(store, client, gitOptions) {
   function requireClient(connection = {}) {
     if (!client) throw new RequestError(503, 'This installation has no WeKnora connection.');
     if (connection.origin && client.origin !== connection.origin) {
@@ -42,7 +43,8 @@ export function createProjectKnowledge(store, client) {
   }
 
   function capabilities() {
-    return { configured: Boolean(client), canUpload: Boolean(client?.canUpload), origin: client?.origin };
+    return { configured: Boolean(client), canUpload: Boolean(client?.canUpload), origin: client?.origin,
+      gitPrivate: Boolean(gitOptions?.configFile) };
   }
 
   function assertAccess(projectId, snapshot, source) {
@@ -69,7 +71,7 @@ export function createProjectKnowledge(store, client) {
   }
 
   async function open(projectId, snapshot, source, signal, { share = false } = {}) {
-    if (!source.upstream) return 'local';
+    if (!source.upstream) return source.git ? 'retained' : 'local';
     assertAccess(projectId, snapshot, source);
     const doc = sourceAccessKey(source.upstream);
     const status = !share && !client && snapshot.connection.retention === 'retained' ? 'retained' :
@@ -87,6 +89,7 @@ export function createProjectKnowledge(store, client) {
   }
 
   return {
+    git: createGitImports(store, gitOptions),
     capabilities,
     open,
     async listBases(projectId) {

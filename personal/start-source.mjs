@@ -143,9 +143,14 @@ async function prepare(cache, tree, files, pins) {
 async function launch(args, profile) {
   const command = args[0] === 'stop' ? args.shift() : 'start';
   const goOptions = args.filter(value => value.startsWith('--go-config='));
+  const gitOptions = args.filter(value => value.startsWith('--git-config='));
   if (args.some(value => value !== '--no-open' && !/^--(?:demo-)?port=\d{1,5}$/u.test(value)
-      && !value.startsWith('--go-config=')) || goOptions.length > 1 || (command === 'stop' && args.length)) {
-    throw new Error('Run node personal/start-source.mjs [--no-open] [--port=3080] [--demo-port=3082] [--go-config=<absolute path>], or add stop with no options.');
+      && !value.startsWith('--go-config=') && !value.startsWith('--git-config=')) ||
+      goOptions.length > 1 || gitOptions.length > 1 || (command === 'stop' && args.length)) {
+    throw new Error('Run node personal/start-source.mjs [--no-open] [--port=3080] [--demo-port=3082] [--go-config=<absolute path>] [--git-config=<absolute path>], or add stop with no options.');
+  }
+  if (gitOptions.length && !isAbsolute(gitOptions[0].slice('--git-config='.length))) {
+    throw new Error('Use an absolute path to your private Git settings with --git-config.');
   }
   if (goOptions.length && !isAbsolute(goOptions[0].slice('--go-config='.length))) {
     throw new Error('Use an absolute path to your private OpenCode CLI settings with --go-config.');

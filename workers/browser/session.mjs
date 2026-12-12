@@ -8,13 +8,75 @@ import { selectPresetForm } from './site-preview.mjs';
 const actionTimeout = 45_000;
 const requestTimeout = 90_000;
 const controlSelector = 'a[href],button,input:not([type=file]):not([type=hidden]),select,textarea';
+const interactiveSelector = controlSelector + ',[role="button"],[role="tab"],[role="menuitem"],[role="option"],[role="switch"],[role="link"]';
 const keys = new Set(['Enter', 'Escape', 'Space', 'Tab']);
-const secretSelector = 'input[type=password],input[autocomplete=one-time-code],input[autocomplete=current-password],input[autocomplete=new-password]';
+const secretSelector = 'form:has(input[type=password]),input[type=password],[autocomplete~="username" i],[autocomplete~="one-time-code" i],[autocomplete~="current-password" i],[autocomplete~="new-password" i]';
 
-function describeControl(node) {
-  if (!node.isConnected || node.disabled || node.getAttribute('aria-disabled') === 'true') return null;
+// Runs inside the page. Keep binding details (URLs, form names and position)
+// in the worker only. The evidence describes what a tester could actually see.
+function inspectVisible(node) {
+  const visible = item => item instanceof HTMLElement &&
+    item.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+    !item.closest('[aria-hidden="true"],[hidden],[inert]');
+  const text = item => item.innerText.trim().replace(/\s+/gu, ' ');
+  const heading = 'h1,h2,h3,h4,h5,h6,[role="heading"]';
+  function sectionOf(item) {
+    const group = item.closest('section,article,fieldset,dialog,[role="region"],[role="group"],[role="dialog"],[role="alertdialog"]');
+    if (!group) return;
+    const labeled = group.getAttribute('aria-labelledby')?.split(/\s+/u).map(id => document.getElementById(id)).filter(visible);
+    if (labeled?.length) return labeled.map(text).join(' ');
+    const title = [...group.children].find(child => child.matches(heading + ',legend') && visible(child));
+    return title ? text(title) : group.getAttribute('aria-label')?.trim();
+  }
+  function fieldsOf(root, withSection = false) {
+    return [...root.querySelectorAll('dl dt,tr th[scope="row"]')].flatMap(label => {
+      const value = label.nextElementSibling;
+      const expectedTag = label.tagName === 'DT' ? 'DD' : 'TD';
+      if (value?.tagName !== expectedTag || value.nextElementSibling?.tagName === expectedTag
+          || label.previousElementSibling?.tagName === label.tagName || !visible(label) || !visible(value)
+          || !text(label) || value.querySelector('input,select,textarea,button')) return [];
+      const section = withSection && sectionOf(label);
+      return [{ label: text(label), value: value.innerText, ...(section ? { section } : {}) }];
+    });
+  }
+  if (!node) {
+    const headings = [...document.querySelectorAll(heading)].filter(visible);
+    return {
+      recordFields: fieldsOf(document, true), headings: headings.map(text).filter(Boolean),
+      topHeadings: headings.filter(item => item.matches('h1,[role="heading"][aria-level="1"]')).map(text).filter(Boolean),
+    };
+  }
+
+  // Bind only an unambiguous, aligned header row. Never flatten all rows
+  // into the record's own fields or infer keys from screen coordinates.
+  function rowFieldsOf(row) {
+    const gridSelector = 'table,[role="table"],[role="grid"],[role="treegrid"]';
+    const grid = row.closest(gridSelector);
+    if (!grid) return fieldsOf(row);
+    const headers = [...grid.querySelectorAll('tr,[role="row"]')].filter(item =>
+      item.closest(gridSelector) === grid && visible(item) &&
+      [...item.children].some(child => child.matches('th:not([scope="row"]),[role="columnheader"]')));
+    if (headers.length !== 1 || headers[0] === row) return [];
+    const labels = [...headers[0].children];
+    const cells = [...row.children];
+    if (labels.length !== cells.length || [...labels, ...cells].some(cell =>
+      ['colspan','rowspan','aria-colspan','aria-rowspan','aria-colindex'].some(key => cell.hasAttribute(key)))) return [];
+    return labels.flatMap((label, index) => {
+      const cell = cells[index];
+      if (!label.matches('th,[role="columnheader"]') || !cell.matches('td,th,[role="cell"],[role="gridcell"],[role="rowheader"]')
+          || cell.contains(node) || !visible(label) || !visible(cell) || !text(label) || !text(cell)
+          || cell.querySelector('input,select,textarea,button,[role="button"],table,[role="grid"]')) return [];
+      return [{ label: text(label), value: text(cell) }];
+    });
+  }
+  if (!visible(node) || node.matches(':disabled') || node.closest('[aria-disabled="true"]')) return null;
+
+  if (!node.isConnected) return null;
   if (node instanceof HTMLInputElement && ['file', 'hidden', 'image', 'reset'].includes(node.type)) return null;
   if (node instanceof HTMLButtonElement && node.type === 'reset') return null;
+  if (node.closest('input[type="file"],input[type="hidden"],[contenteditable="true"]')) return null;
+  const modal = document.querySelector('dialog:modal');
+  if (modal && !modal.contains(node)) return null;
   const ariaName = (node.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean)
     .map(id => document.getElementById(id)?.innerText ?? '').join(' ').trim();
   const label = Array.from(node.labels ?? [], item => item.innerText).join(' ').trim();
@@ -24,9 +86,20 @@ function describeControl(node) {
   if (!name) return null;
   const tag = node.tagName.toLowerCase();
   const inputType = tag === 'input' ? node.type : '';
-  const sensitive = inputType === 'password' ||
-    ['one-time-code', 'current-password', 'new-password'].includes(node.autocomplete);
-  const control = { role: tag === 'a' ? 'link' : tag === 'input' ? inputType : tag, name, sensitive };
+  const privateField = item => item?.matches('input[type="password"]') ||
+    /(?:^|\s)(?:username|one-time-code|current-password|new-password)(?:$|\s)/i.test(item?.getAttribute('autocomplete') || '');
+  const form = node.form ?? node.closest('form');
+  const sensitive = privateField(node) || Boolean(form && Array.from(form.elements).some(privateField));
+  const nativeRole = tag === 'a' ? 'link' : tag === 'input' ? inputType : tag;
+  const widget = node.getAttribute('role');
+  const role = ['button','tab','menuitem','option','switch','link'].includes(widget)
+    && !['input','textarea','select'].includes(tag) && !(node instanceof HTMLAnchorElement) ? widget : nativeRole;
+  const control = { role, name, sensitive };
+  for (const state of ['expanded', 'pressed', 'selected', 'checked']) {
+    const value = node.getAttribute('aria-' + state);
+    if (value === 'true' || value === 'false') control[state] = value === 'true';
+  }
+  if (sensitive) return { control, binding: [] };
   if (tag === 'select') {
     control.options = Array.from(node.options, option => ({ name: option.label, disabled: option.disabled }));
     control.value = node.selectedOptions[0]?.label ?? '';
@@ -35,7 +108,6 @@ function describeControl(node) {
   } else if (!sensitive && (tag === 'textarea' || tag === 'input') && 'value' in node) {
     control.value = node.value;
   }
-  const form = node.form;
   if (!sensitive && ['text', 'search'].includes(inputType) && !node.readOnly && form?.method === 'get'
       && (!form.target || form.target === '_self') && node.name
       && Array.from(form.elements).filter(element => element.name === node.name).length === 1) {
@@ -44,24 +116,14 @@ function describeControl(node) {
       control.lookup = { action: action.href, parameter: node.name };
     }
   }
-  return control;
-}
 
-function visibleRecordFields(includeHeadings = false) {
-  function visible(node) {
-    return node?.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && !node.closest('[aria-hidden="true"]');
-  }
-  const recordFields = Array.from(document.querySelectorAll('dl dt, tr th[scope="row"]')).flatMap(node => {
-    const value = node.nextElementSibling;
-    const expectedTag = node.tagName === 'DT' ? 'DD' : 'TD';
-    if (value?.tagName !== expectedTag || value.nextElementSibling?.tagName === expectedTag
-        || node.previousElementSibling?.tagName === node.tagName || !visible(node) || !visible(value)) return [];
-    return [{ label: node.innerText.trim(), value: value.innerText }];
-  });
-  if (!includeHeadings) return recordFields;
-  const headings = [...document.querySelectorAll('h1, [role="heading"][aria-level="1"]')]
-    .filter(visible).map(node => node.innerText.trim().replace(/\s+/gu, ' '));
-  return { recordFields, headings };
+  const section = sectionOf(node);
+  const row = node.closest('tr,[role="row"],li,[role="listitem"]');
+  if (section) control.section = section;
+  if (row) control.rowFields = rowFieldsOf(row);
+  const binding = [document.URL, node.href, node.target, node.name, node.formAction, node.formMethod, node.formTarget,
+    form?.action, form?.method, form?.target, row && text(row)];
+  return { control, binding };
 }
 
 function visiblePresetIdentity({ accountValue, role }) {
@@ -389,7 +451,7 @@ export class BrowserSession {
       if (cookie.value) this.sessionSecrets.add(cookie.value);
     }
     if (this.preset) return this.verifyPresetAccount();
-    const fields = await this.page.evaluate(visibleRecordFields);
+    const fields = (await this.page.evaluate(inspectVisible)).recordFields;
     const matches = fields.filter(field => field.label === accountLabel);
     if (matches.length !== 1 || matches[0].value !== accountValue) {
       this.navigationIssue = 'account_scope_unverified';
@@ -475,19 +537,17 @@ export class BrowserSession {
     const id = randomUUID();
     const url = publicUrl(this.page.url());
     const controls = [];
-    for (const handle of await this.page.$$(controlSelector)) {
-      const state = (await handle.isVisible()) && await handle.evaluate(describeControl);
-      if (!state) {
+    for (const handle of await this.page.$$(this.allowWrites ? controlSelector : interactiveSelector)) {
+      const details = (await handle.isVisible()) && await handle.evaluate(inspectVisible);
+      if (!details) {
         await handle.dispose().catch(() => {});
         continue;
       }
       const ref = `${id}:${controls.length + 1}`;
-      this.controls.set(ref, { handle, state });
-      controls.push({ ref, ...state });
+      this.controls.set(ref, { handle, state: details.control, binding: details.binding });
+      controls.push({ ref, ...details.control });
     }
-    const documentOnly = !this.allowWrites && this.allowedActions.size === 0;
-    const documentFields = documentOnly ? await this.page.evaluate(visibleRecordFields, true)
-      : (this.allowSameRecordLookup || this.login ? { recordFields: await this.page.evaluate(visibleRecordFields) } : {});
+    const documentFields = await this.page.evaluate(inspectVisible);
     const observed = { url, title: await this.page.title(), text: await this.page.locator('body').innerText(), controls,
       ...(this.preset ? { account: this.observedIdentity } : {}), ...documentFields };
     if (this.login && this.containsCredential(observed)) {
@@ -505,7 +565,18 @@ export class BrowserSession {
     }
     const evidence = await this.artifact(id, `${id}.json`, 'application/json',
       Buffer.from(JSON.stringify({ ...observed, screenshot }, null, 2) + '\n'));
-    await this.log({ kind: 'observation', url, evidenceId: evidence.id, ...(screenshot ? { screenshotId: screenshot.id } : {}) });
+    // The journal records adjacent visible changes. It makes no claim that
+    // the requested record matched or that an application saved anything.
+    const previous = this.previousView;
+    const event = this.events.at(-1);
+    const view = { headings: observed.headings, recordFields: observed.recordFields,
+      controls: observed.controls.map(({ ref, ...state }) => state), text: observed.text, title: observed.title };
+    const changes = previous && previous.url === url && event?.kind === 'action' && event.status === 'performed'
+      && event.sequence === previous.sequence + 1 && ['click','press'].includes(event.type)
+      ? Object.keys(view).filter(key => JSON.stringify(previous.view[key]) !== JSON.stringify(view[key])) : [];
+    const logged = await this.log({ kind: 'observation', url, evidenceId: evidence.id, ...(screenshot ? { screenshotId: screenshot.id } : {}),
+      ...(changes.length ? { samePageChange: { beforeEvidenceId: previous.id, actionSequence: event.sequence, changes } } : {}) });
+    if (!this.allowWrites) this.previousView = { id, sequence: logged.sequence, url, view };
     return { ...observed, evidence, ...(screenshot ? { screenshot } : {}) };
   }
 
@@ -530,7 +601,7 @@ export class BrowserSession {
         const response = await this.page.goto(address.href, { waitUntil: 'domcontentloaded' });
         await this.verifyAccount();
         await this.log({ kind: 'reconciliation-read', url: publicUrl(address.href), httpStatus: response?.status() });
-        if (response?.status() === 200) return this.page.evaluate(visibleRecordFields);
+        if (response?.status() === 200) return (await this.page.evaluate(inspectVisible)).recordFields;
       } finally {
         this.recoveryUrl = undefined;
       }
@@ -581,9 +652,18 @@ export class BrowserSession {
         await this.openPage();
       } else {
         const { handle, state } = control;
-        const latest = (await handle.isVisible()) && await handle.evaluate(describeControl);
-        if (!latest || latest.role !== state.role || latest.name !== state.name || latest.sensitive) {
-          return await this.log({ ...receipt, message: 'The visible control changed or needs manual authentication.' });
+        const fresh = (await handle.isVisible()) && await handle.evaluate(inspectVisible);
+        const latest = fresh?.control;
+        const changed = !latest || JSON.stringify(latest) !== JSON.stringify(state)
+          || JSON.stringify(fresh.binding) !== JSON.stringify(control.binding);
+        const current = !this.allowWrites && this.previousView && await this.page.evaluate(inspectVisible);
+        const changedRecord = current && ['recordFields','headings'].some(
+          key => JSON.stringify(current[key]) !== JSON.stringify(this.previousView.view[key]));
+        if (changed || changedRecord || latest.sensitive) {
+          return await this.log({ ...receipt, ...(changed || changedRecord ? { staleTarget: true } : {}), message: 'The visible control changed or needs manual authentication.' });
+        }
+        if (!this.allowWrites && !['click', 'press'].includes(type) && ['button','tab','menuitem','option','switch','link'].includes(latest.role)) {
+          return await this.log({ ...receipt, message: 'Use a permitted click or key for this control.' });
         }
         if (type === 'click') await handle.click();
         if (type === 'fill') {
@@ -646,7 +726,7 @@ export class BrowserSession {
       receipt.lookupAttempted = true;
       receipt.lookup = action.lookup;
       if ((this.login || this.policy.issuedReferencePath) && action.lookup?.state === 'responded') {
-        const fields = await this.page.evaluate(visibleRecordFields).catch(() => []);
+        const fields = await this.page.evaluate(inspectVisible).then(page => page.recordFields).catch(() => []);
         const matching = fields.filter(field => field.label === pending.binding.label);
         if (receipt.status !== 'performed' || matching.length !== 1 || matching[0].value !== pending.value) {
           // Never expose an unidentified returned page as a record observation.
@@ -678,6 +758,7 @@ export class BrowserSession {
     if (this.closed) return this.closed;
     await this.context?.close();
     this.credentials = undefined;
+    this.previousView = undefined;
     this.sessionSecrets.clear();
     const media = [];
     for (const [index, video] of this.videos.entries()) {

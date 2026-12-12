@@ -2,6 +2,17 @@
 
 Use these regression scenarios with the [architecture decisions](adr/README.md). For each verification, keep the version, actual inputs, outputs and limitations in private evidence.
 
+## From requirements to a browser result
+
+| What can go wrong | What to check |
+| --- | --- |
+| A good test can depend on a site that has yet to open. A short list of matches can also omit an exception. | [Design without a site](adr/036-document-first-design.md). Check excluded passages and later search results, verify the cited source and export the reviewed case before granting browser access. Verify that changing one step preserves the expected outcome. |
+| A branch can move while a tester reviews files. Two folders can contain identical copies of a rule. | [Pin the commit](adr/037-git-requirements.md) and retain each path. Change the branch between preview and import, revoke access and check what the Hub can still read. On refresh, inspect new exceptions as well as the cases directly linked to changed files. |
+| The expected name may appear under the wrong role. A record selected from a list can open the wrong detail page. | [Verify the subject and field](adr/038-read-only-record-evidence.md) before comparing the value. Try matching names under different roles, a missing final identifier and two competing references after a save. Leave uncertain outcomes unresolved. |
+| A reused button can still say **Open** after its row changes. A dialog can change the screen without changing its URL. | [Check the current row and destination](adr/039-browser-observation-context.md) again before clicking. Compare a real state change with a click that does nothing. Verify the resulting record separately. |
+
+## Earlier regression scenarios
+
 | What happened | What to check next time |
 |---|---|
 | One source repository contained features that were disabled in the installed instance. Examples could also depend on an earlier host. | Match the running version, configuration and actual entry point to the observed result. Run the complete workflow with original practice material in a clean environment. |

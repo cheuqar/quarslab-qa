@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { RequestError, requiredText } from './errors.mjs';
 
 export const sourceKey = ({ documentId, sha256, version, locator }) =>
-  JSON.stringify([documentId, sha256, version, locator.startLine, locator.endLine]);
+  JSON.stringify([documentId, sha256, version, locator.startLine, locator.endLine, locator.startColumn, locator.endColumn]);
 
 export function caseResearchSources(run) {
   return [...(run.rerun?.inheritedResearchSources ?? []), ...(run.research ?? []).flatMap(({ sources }) => sources ?? [])];
@@ -111,6 +111,7 @@ export function listCases(project, runs, query = '', authorized = new Set(), res
     const successors = children.get(run.id) ?? [];
     return [{
       id: run.id, title, topic, version, status, active: Boolean(run.active), createdAt: run.createdAt, snapshotId: run.snapshotId,
+      ...(unavailable ? {} : { bindingStatus: run.design?.result?.data?.bindingPlan?.status }),
       boundary, parentRunId: caseParentId(run), successors, rerunSuccessors: successors.filter(id => reruns.has(id)),
       rerun: Boolean(run.rerun),
     }];

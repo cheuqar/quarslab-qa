@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { checkEvidenceScopes, comparableFieldName, isText, citations, digest, parseModelJSON, requireContract, requireCurrentDesign,
   StageError, startingDocumentFields, strictSources, uniqueItems } from './contracts.mjs';
 import { boundaryData, requireBoundaryValue } from './boundary.mjs';
+import { describesRole } from './read-bindings.mjs';
 import { systemPrompt } from './prompts.mjs';
 import { executeBrowser, reviewExecutionEvidence } from './execution.mjs';
 
@@ -45,6 +46,19 @@ function documentObservation(value, { preconditions, testData, checks }, { appro
   requireContract(stated(account, approvedDocumentIdentity?.account) && stated(role, approvedDocumentIdentity?.role),
     'A named account or role must match both the confirmed scope and approved site sign-in. Omit generic account references, or ask the tester to resolve a specific missing or conflicting identity.');
   return { heading, outcomes, ...(account === undefined ? {} : { account }), ...(role === undefined ? {} : { role }) };
+}
+
+function readTarget(value, testData, checks, task) {
+  if (value === undefined) return;
+  const { subjects, heading, account, role } = value ?? {};
+  requireContract(Array.isArray(subjects) && subjects.length && new Set(subjects).size === subjects.length
+    && subjects.every(name => isText(testData.find(row => row.name === name)?.value))
+    && checks.every(check => check.evidenceScope === 'browser_observation' && isText(check.concept)),
+    'For an existing record, give readTarget.subjects as distinct frozen data names and a concise business field concept for each browser observation.');
+  const scope = [task.scope, ...(task.clarifications ?? []).map(({ answer }) => answer)];
+  requireContract([heading, account, role].every(item => item === undefined || isText(item) && scope.some(text => text?.includes(item))),
+    'Only pin a heading, sign-in account or sign-in role explicitly given in the confirmed scope. Leave unknown site details for execution.');
+  return { subjects, ...(heading ? { heading } : {}), ...(account ? { account } : {}), ...(role ? { role } : {}) };
 }
 
 function selectableRules(sourceKnowledge, { runId, taskDigest, sourceInputDigest }) {
@@ -95,15 +109,25 @@ function caseData(value, sourceMap, ruleCitations, context, position) {
     requireContract(isText(row?.id) && isText(row.title) && isText(row.expected), 'Each check needs a unique ID, title and expected outcome.');
     requireContract(row.evidenceScope === undefined || checkEvidenceScopes.includes(row.evidenceScope),
       'Each evidence scope must use a supported observation type.');
+    requireContract((row.concept === undefined || isText(row.concept)) && (row.observation === undefined || isText(row.observation)),
+      'Describe the business concept and the proof to collect in words.');
+    requireContract(row.fieldRole === undefined || describesRole(row.concept, row.fieldRole),
+      'A shorter role must be part of the stated business concept. Keep all meaning-changing qualifiers.');
     return { id: row.id, title: row.title, expected: row.expected, citations: checkCitations(row, sourceMap, ruleCitations, position, index),
+      ...(row.concept ? { concept: row.concept } : {}), ...(row.fieldRole ? { fieldRole: row.fieldRole } : {}), ...(row.observation ? { observation: row.observation } : {}),
       ...(row.evidenceScope ? { evidenceScope: row.evidenceScope } : {}) };
   }, 'The case needs unique source-backed checks.');
   const { title, preconditions } = value;
+  requireContract(context.task.designMode !== 'requirements' || value.documentObservation === undefined,
+    'Design from requirements only. Omit documentObservation and describe the business subject, measured concept and required evidence without assuming screen labels.');
   const reading = documentObservation(value.documentObservation, { preconditions, testData, checks }, context);
-  return { title, preconditions, testData, checks, ...(reading ? { documentObservation: reading } : {}) };
+  const target = readTarget(value.readTarget, testData, checks, context.task);
+  requireContract(!reading || !target, 'Choose one read contract. Keep a registered exact-label starting document separate.');
+  return { title, preconditions, testData, checks, ...(reading ? { documentObservation: reading } : {}),
+    ...(target ? { readTarget: target } : {}) };
 }
 
-function planData(value, designCase) {
+function planData(value, designCase, designMode) {
   const dataByName = new Map(designCase.testData.map(({ name, value }) => [name, value]));
   const dataReference = /\{\{data:([^{}\r\n]*)\}\}/g;
   const steps = uniqueItems(value.steps, row => {
@@ -132,11 +156,43 @@ function planData(value, designCase) {
   const lookup = value.sameRecordLookup;
   if (lookup === undefined || lookup === null) return { ...designCase, steps, checks };
   const { saveCheckId, readbackCheckId, confirmationQuote } = lookup;
-  requireContract(!designCase.documentObservation && isText(confirmationQuote) && confirmationQuote.length <= 160
+  requireContract(!designCase.documentObservation && !designCase.readTarget && (confirmationQuote === undefined ||
+    isText(confirmationQuote) && confirmationQuote.length <= 160)
     && checkSteps.has(saveCheckId) && checkSteps.has(readbackCheckId)
     && steps.findIndex(step => step.id === checkSteps.get(saveCheckId)) < steps.findIndex(step => step.id === checkSteps.get(readbackCheckId)),
-  'Same-record lookup needs distinct ordered save and readback checks and the expected visible confirmation wording.');
-  return { ...designCase, steps, checks, sameRecordLookup: { saveCheckId, readbackCheckId, confirmationQuote } };
+  'Same-record lookup needs distinct ordered save and readback checks. Omit confirmationQuote when no wording is specified.');
+  const discover = !confirmationQuote && designMode === 'requirements'
+    && designCase.testData.some(row => isText(row.value))
+    && checks.find(check => check.id === readbackCheckId).evidenceScope === 'same_record_readback';
+  return { ...designCase, steps, checks, sameRecordLookup: { saveCheckId, readbackCheckId,
+    ...(confirmationQuote ? { confirmationQuote } : {}), ...(discover ? { binding: 'issued_reference' } : {}) } };
+}
+
+function freezeDesign(data) {
+  const { preconditions, testData, checks, documentObservation, sameRecordLookup, readTarget } = data.testCase;
+  // Changing a procedure or learning a UI caption must never change the business expectation.
+  const businessDigest = digest({ sourceInputDigest: data.sourceInputDigest, preconditions, testData, ...(readTarget ? { readTarget } : {}),
+    checks: checks.map(({ stepId, ...check }) => check) });
+  const needsConfirmation = (sameRecordLookup || checks.some(check => check.evidenceScope === 'same_record_readback'))
+    && !sameRecordLookup?.confirmationQuote && sameRecordLookup?.binding !== 'issued_reference';
+  const bindingPlan = {
+    kind: documentObservation ? 'starting_document' : sameRecordLookup || needsConfirmation ? 'same_record' : 'runtime',
+    status: needsConfirmation ? 'needs_confirmation' : documentObservation ? 'specified' : 'unbound',
+  };
+  const frozen = { ...data, businessDigest, bindingPlan };
+  return { ...frozen, digest: digest(frozen) };
+}
+
+function sealReview(review) {
+  return { ...review, reviewDigest: digest(review) };
+}
+
+export function verifyReviewedDesign(design, review, sources) {
+  requireCurrentDesign(design);
+  exactVersionedSources(design, sources);
+  const { reviewDigest, ...decision } = review ?? {};
+  requireContract(review?.designDigest === design.digest && (!design.businessDigest || reviewDigest === digest(decision)),
+    'The independent review no longer matches the saved design.');
 }
 
 function reviewData(value, design) {
@@ -163,7 +219,7 @@ function reviewData(value, design) {
   requireContract(verdict !== 'proceed' || findings.every(row => row.severity !== 'blocking'),
     'A review with unresolved blocking findings cannot proceed.');
   const summary = verdict !== value.verdict ? 'Revise this case before running it. A required condition or expected result lacks evidence for the approved scope.' : value.summary;
-  return { designDigest: design.digest, verdict, findings, summary };
+  return sealReview({ designDigest: design.digest, verdict, findings, summary });
 }
 
 function exactVersionedSources(design, supplied) {
@@ -174,13 +230,15 @@ function exactVersionedSources(design, supplied) {
 }
 
 function sourceInputs(sources) {
-  return sources.map(({ upstream, evidence, ...input }) => input);
+  return sources.map(({ upstream, evidence, git, ...input }) =>
+    git ? { ...input, title: input.title.split('/').at(-1) } : input);
 }
 
 function fixedDesign(context, sources) {
   return {
     schema: 'astra-qa/design/1',
     sourceInputDigest: digest(sources),
+    ...(context.confirmationDigest ? { confirmationDigest: context.confirmationDigest } : {}),
     taskDigest: digest({ task: context.task, steering: context.steering ?? null }),
     runId: context.run.id,
     projectId: context.project.id,
@@ -189,13 +247,14 @@ function fixedDesign(context, sources) {
 
 function planCase(ask, designCase, task, boundaryCase) {
   return ask('plan', {
-    scope: task.scope, clarifications: task.clarifications,
+    scope: task.scope, clarifications: task.clarifications, designMode: task.designMode,
     ...(boundaryCase ? { boundaryCase } : {}),
     designCase: {
       ...designCase, testData: designCase.testData.map(({ name }) => ({ name })),
-      checks: designCase.checks.map(({ id, title, expected }) => ({ id, title, expected })),
+      checks: designCase.checks.map(({ id, title, expected, concept, fieldRole, observation, evidenceScope }) =>
+        ({ id, title, expected, concept, fieldRole, observation, evidenceScope })),
     },
-  }, value => planData(value, designCase));
+  }, value => planData(value, designCase, task.designMode));
 }
 
 function caseScenario(context, testCase, scenario) {
@@ -214,7 +273,7 @@ export function reviseStep(design, context, stepId, instruction) {
     ...(design.boundary ? { boundary: design.boundary } : {}), testCase,
     ...(testCase.documentObservation && design.approvedDocumentIdentity ? { approvedDocumentIdentity: design.approvedDocumentIdentity } : {}),
   };
-  return { ...data, digest: digest(data) };
+  return freezeDesign(data);
 }
 
 export function retainReviewedDesign(design, review, parent, run, sources) {
@@ -224,11 +283,12 @@ export function retainReviewedDesign(design, review, parent, run, sources) {
     && review?.designDigest === design.digest && review.verdict === 'proceed'
     && Array.isArray(review.findings) && review.findings.every(({ severity }) => severity !== 'blocking')
     && design.testCase?.checks.length, 'Only the original independently reviewed design can be retained.');
-  exactVersionedSources(design, sources);
+  verifyReviewedDesign(design, review, sources);
   const { digest: previousDigest, ...previous } = design;
   const rebound = { ...previous, runId: run.id };
   const data = { ...rebound, digest: digest(rebound) };
-  return { design: data, review: { ...review, designDigest: data.digest }, previousDigest };
+  const { reviewDigest, ...decision } = review;
+  return { design: data, review: sealReview({ ...decision, designDigest: data.digest }), previousDigest };
 }
 
 export function createEngine({ model, browser } = {}) {
@@ -367,7 +427,7 @@ export function createEngine({ model, browser } = {}) {
           throw error;
         }
         delete data.caseData;
-        return { ...data, digest: digest(data) };
+        return freezeDesign(data);
       });
     },
 
@@ -431,7 +491,7 @@ export function createEngine({ model, browser } = {}) {
         if (data.testCase.documentObservation && context.approvedDocumentIdentity) {
           data.approvedDocumentIdentity = context.approvedDocumentIdentity;
         }
-        return { ...data, digest: digest(data) };
+        return freezeDesign(data);
       });
     },
 
@@ -461,6 +521,9 @@ export function createEngine({ model, browser } = {}) {
 
     execute(context) {
       return stage(context, async ask => {
+        if (context.design?.bindingPlan?.status === 'needs_confirmation') {
+          throw new StageError('binding_unavailable', 'This case needs a verified save confirmation before an automated write.', 'blocked');
+        }
         if (!browser) throw new StageError('browser_unavailable', 'The browser worker is not configured.', 'unavailable');
         return executeBrowser(context, browser, ask);
       });

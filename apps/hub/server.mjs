@@ -7,6 +7,7 @@ import { readPdfRowPage } from '../../knowledge/reader/pdf.mjs';
 import { caseSourceReferences, decisionOptions, isCase, listCases } from './cases.mjs';
 import { createProjectKnowledge } from './knowledge.mjs';
 import { createSample } from './onboarding.mjs';
+import { designCsp, designHtml } from './design-export.mjs';
 import { reportStyleHash } from './report-html.mjs';
 import { buildComparison, createReruns } from './reruns.mjs';
 import { createReports } from './reports.mjs';
@@ -28,6 +29,7 @@ const assetFiles = {
   '/reruns.css': ['reruns.css', 'text/css; charset=utf-8'],
   '/report.js': ['report.js', 'text/javascript; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/git.js': ['git.js', 'text/javascript; charset=utf-8'],
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
   '/onboarding.js': ['onboarding.js', 'text/javascript; charset=utf-8'],
   '/onboarding.css': ['onboarding.css', 'text/css; charset=utf-8'],
@@ -121,6 +123,7 @@ function requestSession(request, useBearer) {
 }
 
 export async function createHub({
+  git,
   directory, origins, password, siteTargets = new Map(), personal = false, browser, engine, knowledge, modelSettings, login, sample,
 }) {
   if (!password || password.length < 12) throw new Error('Set a QA Hub operator password of at least 12 characters.');
@@ -133,7 +136,8 @@ export async function createHub({
   ])));
   const store = await openStore(directory);
   const sites = createSiteManager({ store, targets: siteTargets, personal, origins, browser, sampleOrigin: sample?.origin });
-  const projectKnowledge = createProjectKnowledge(store, knowledge);
+  const projectKnowledge = createProjectKnowledge(store, knowledge, git);
+  const gitShutdown = new AbortController();
   const workflow = createWorkflow({ store, engine, projectKnowledge, modelSettings, browserWorker: browser });
   const reruns = createReruns({ store, workflow });
   const reports = createReports({ store, directory, projectKnowledge, password, compare: buildComparison });
@@ -143,6 +147,7 @@ export async function createHub({
 
   function storeSession(request, response) {
     const now = Date.now();
+    projectKnowledge.git.discard(requestSession(request, login));
     sessions.delete(requestSession(request, login));
     for (const [key, expiry] of sessions) {
       if (expiry < now) sessions.delete(key);
@@ -227,6 +232,13 @@ export async function createHub({
       const decision = store.decision(project.id, id);
       return !decision || decision.retraction;
     })).map(({ id }) => id)) : new Set();
+    if (share) {
+      for (const run of runs) {
+        const snapshot = latest.snapshots.find(item => item.id === run.snapshotId);
+        const privateIds = new Set(snapshot?.sources.filter(source => source.git?.privateAccess).map(source => source.id));
+        if (caseSourceReferences(run).some(source => privateIds.has(source.documentId))) restricted.add(run.id);
+      }
+    }
     return listCases(latest, runs, query, authorized, restricted);
   }
 
@@ -268,6 +280,7 @@ export async function createHub({
     };
     assertSession();
     if (method === 'POST' && path === '/api/logout') {
+      projectKnowledge.git.discard(session);
       sessions.delete(session);
       return send(response, 200, { ok: true }, login ? undefined : { 'Set-Cookie': cookie('', 0, request) });
     }
@@ -333,6 +346,21 @@ export async function createHub({
     }
     if (category === 'sources' && method === 'POST') {
       return send(response, 200, await importFiles(projectId, (await readBody(request)).files));
+    }
+    if (category === 'git' && method === 'POST' && !operation && ['browse', 'preview', 'import'].includes(recordId)) {
+      const body = await readBody(request);
+      assertSession();
+      const disconnected = new AbortController();
+      response.once('close', () => disconnected.abort());
+      const signal = AbortSignal.any([gitShutdown.signal, disconnected.signal]);
+      const check = () => {
+        assertSession();
+        if (signal.aborted) throw new RequestError(409, 'The Git request was interrupted. Reopen the project.');
+      };
+      const result = recordId === 'import' ? await updateSnapshot(projectId, current =>
+        projectKnowledge.git.publish(session, current, body, signal, check)) :
+        await projectKnowledge.git[recordId](session, store.project(projectId), body, signal, check);
+      return send(response, 200, result);
     }
     if (category === 'knowledge') {
       if (method === 'GET' && recordId === 'browse' && !artifactId) {
@@ -417,7 +445,7 @@ export async function createHub({
         }
         return send(response, 200, bytes, {
           'Content-Type': 'application/octet-stream',
-          'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(source.title).replace(/['()]/g, (character) => `%${character.charCodeAt(0).toString(16)}`)}`,
+          'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(source.title.split('/').at(-1)).replace(/['()]/g, (character) => `%${character.charCodeAt(0).toString(16)}`)}`,
         });
       }
       let view;
@@ -426,7 +454,7 @@ export async function createHub({
       } catch {
         throw new RequestError(409, 'The saved reading copy is missing or failed its integrity check.');
       }
-      const references = store.runs(projectId).filter((run) =>
+      const references = store.runs(projectId).filter((run) => (!source.git || run.snapshotId === snapshot.id) &&
         [...run.research.flatMap((turn) => turn.sources ?? []), ...(run.confirmation?.sources ?? [])]
           .some((item) => item.documentId === source.id && item.sha256 === source.sha256))
         .map(({ id, createdAt }) => ({ id, createdAt }));
@@ -472,6 +500,20 @@ export async function createHub({
     // No await between the fresh read and the workflow's synchronous persisted claim.
     const run = store.run(projectId, recordId ?? '');
     if (!run) throw new RequestError(404, 'This run could not be found.');
+    if (method === 'GET' && operation === 'design-export' && !artifactId) {
+      const format = new URL(request.url, 'http://hub.invalid').searchParams.get('format') ?? 'json';
+      if (!['json', 'html'].includes(format)) throw new RequestError(400, 'Choose a JSON or HTML design export.');
+      const design = await workflow.exportDesign(project, run);
+      assertSession();
+      if (format === 'html') return send(response, 200, Buffer.from(designHtml(design)), {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Content-Security-Policy': designCsp + "; frame-ancestors 'none'",
+        'Content-Disposition': `attachment; filename="qa-design-${run.id}.html"`,
+      });
+      return send(response, 200, Buffer.from(JSON.stringify(design, null, 2)), {
+        'Content-Disposition': `attachment; filename="qa-design-${run.id}.json"`,
+      });
+    }
     if (method === 'GET' && operation === 'comparison' && !artifactId) {
       const before = store.run(projectId, run.rerun?.parentRunId ?? '');
       return send(response, 200, await buildComparison({ project, before, after: run, store, projectKnowledge }));
@@ -572,6 +614,8 @@ export async function createHub({
     shutdown() {
       if (stopped) return stopped;
       closing = true;
+      gitShutdown.abort();
+      projectKnowledge.git.close();
       const listenerClosed = server.listening ? new Promise((resolve) => {
         server.close(resolve);
         server.closeIdleConnections();

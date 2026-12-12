@@ -121,7 +121,7 @@ button.addEventListener('click', async () => {
 function sourceLocator(locator) {
   if (!locator) return '';
   const { startLine, endLine, native } = locator;
-  const reading = startLine === endLine ? `line ${startLine}` : `lines ${startLine}–${endLine}`;
+  const reading = startLine === endLine ? `line ${startLine}${locator.startColumn ? `, columns ${locator.startColumn}–${locator.endColumn}` : ''}` : `lines ${startLine}–${endLine}`;
   if (native?.kind === 'pdf-table-row') return `PDF page ${native.page} · Table ${native.table}, row ${native.row} (reading copy ${reading})`;
   if (native?.kind === 'pdf-region') return `PDF page ${native.page} (reading copy ${reading})`;
   if (native?.kind === 'pdf-confirmed-row') return `PDF page ${native.page} · Operator-confirmed row (reading copy ${reading})`;
@@ -164,6 +164,13 @@ export function reportHtml(manifest, attachments) {
     `<li id="source-${caseNumber}-${section}-${i + 1}">${value(source.title ? `${source.title} · Version ${source.version} · ${sourceLocator(source.locator)}` : 'Source content unavailable')}
     <p class="note">${value(integrity(source.state))}</p>
     ${source.quote ? `<blockquote>${value(source.quote)}</blockquote>` : ''}
+    ${source.git ? `<details><summary>Git revision and reader</summary><dl>
+    ${field('Service', source.git.host)}
+    ${field('Repository', source.git.repository + ' · ID ' + source.git.repositoryId)}
+    ${field('Path', source.git.path)}${field('Requested revision', source.git.ref)}
+    ${field('Commit', source.git.commit)}${field('Blob', source.git.blob)}
+    ${field('Imported', source.git.importedAt)}${field('Reader', source.reader.tool + ' · ' + source.reader.version)}
+    ${source.quoteSha256 ? field('Quote SHA-256', source.quoteSha256) : ''}</dl></details>` : ''}
     ${source.originalSha256 ? `<details><summary>Original source checksum</summary><code>${value(source.originalSha256)}</code></details>` : ''}</li>`).join('');
   const overview = `<section><h2>Results at a glance</h2><ul>${manifest.cases.map((record, i) =>
     `<li><a href="#case-${i + 1}">${value(record.title || record.case)}</a>

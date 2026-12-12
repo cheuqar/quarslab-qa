@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
-import { comparableFieldName, digest, documentAdmission, isText, linkedCheckFindings, requireContract, requireCurrentDesign,
+import { comparableFieldName, digest, documentAdmission, isText, linkedCheckFindings, readAdmission, requireContract, requireCurrentDesign,
   StageError, startingDocumentFields } from './contracts.mjs';
+import { checkReadAction, readBindings } from './read-bindings.mjs';
 import { allowsRequest, canUseRecordReference } from '../workers/browser/policy.mjs';
 
 const ACTIONS = new Set(['click', 'fill', 'select', 'check', 'uncheck', 'press', 'reopen']);
@@ -26,6 +27,10 @@ function requireAuthorizedRun(context) {
   }
   requireContract(['http:', 'https:'].includes(url.protocol) && !url.username && !url.password
     && !url.search && !url.hash, 'The authorized target must be an ordinary web address without a credential or query.');
+  if (design.testCase.readTarget) {
+    requireContract(readAdmission(authorization, design.testCase.readTarget),
+      'Reading an existing record requires a registered entry page, read-only authorization and any specified sign-in.');
+  }
   if (design.testCase.documentObservation) {
     requireContract(documentAdmission(authorization, design.testCase.documentObservation, design.approvedDocumentIdentity),
       'This case requires its registered starting page and any specified account, with no browser actions or saving.');
@@ -41,7 +46,7 @@ function requireAuthorizedRun(context) {
 function observationView(snapshot) {
   return {
     id: snapshot.evidence?.id ?? snapshot.id, url: snapshot.url, title: snapshot.title,
-    text: snapshot.text, controls: snapshot.controls, recordFields: snapshot.recordFields, headings: snapshot.headings
+    text: snapshot.text, controls: snapshot.controls, recordFields: snapshot.recordFields, headings: snapshot.headings, topHeadings: snapshot.topHeadings
   };
 }
 
@@ -111,6 +116,7 @@ function executionProposal(value, plan, allowed, observation, observedIds, sameR
   if (action.type === 'reopen') return { action: { type: 'reopen' } };
   const control = observation.controls.find(control => control.ref === action.target);
   requireContract(control && control.sensitive !== true, 'The action requires a current, visible, non-sensitive control.');
+  checkReadAction(plan, observation, control, action);
   if (action.type === 'fill') {
     requireContract(typeof action.value === 'string' && (action.value === ''
       || plan.testData.some(({ value }) => value === action.value)), 'Fill values must be literal synthetic test data from the frozen case.');
@@ -126,11 +132,34 @@ function executionProposal(value, plan, allowed, observation, observedIds, sameR
   return { action: { type: action.type, target: action.target, ...(takesValue ? { value: action.value } : {}) } };
 }
 
-function successfulSave(action, observation, quote, origin) {
+function successfulSave(action, observation, spec, origin) {
+  const quote = spec.confirmationQuote;
   return action?.status === 'performed' && action.afterEvidenceId === observation?.id && action.write?.rendered === true
     && action.write.state === 'responded' && action.write.httpStatus >= 200 && action.write.httpStatus < 300
     && action.write.url === observation.url && new URL(observation.url).origin === origin
-    && observation.text.split('\n').some(line => line.trim() === quote) && Array.isArray(observation.recordFields);
+    && Array.isArray(observation.recordFields)
+    && (quote ? observation.text.split('\n').some(line => line.trim() === quote) : spec.binding === 'issued_reference');
+}
+
+// Without source-defined wording, corroborate one new identifier with an
+// actual submitted field and its labeled echo. A response is not persistence.
+function issuedProof(plan, policy, save, source, prior, lookup) {
+  const candidates = source.recordFields.filter(canUseRecordReference);
+  if (candidates.length !== 1 || !prior.length || !lookup || !policy.writePaths.includes(new URL(source.url).pathname)
+      || !policy.readPaths.includes(new URL(lookup.action).pathname)
+      || (policy.issuedReferencePath && lookup.action !== policy.origin + policy.issuedReferencePath)
+      || (policy.login && (lookup.action !== policy.origin + policy.login.lookupPath
+        || lookup.parameter !== policy.login.lookupParameter || candidates[0].label !== policy.login.referenceLabel))) return false;
+  const [{ value, label }] = candidates;
+  if (plan.testData.some(item => item.value === value) || prior.some(row => row.text.split(/\s+/u).includes(value)
+      || row.controls.some(control => control.value === value) || row.recordFields?.some(field => field.value === value))) return false;
+  const submitted = prior.find(row => row.id === save.beforeEvidenceId);
+  return submitted?.controls.some(control => {
+    if (control.sensitive || !isText(control.value) || !isText(control.name) || label === control.name
+        || !plan.testData.some(data => data.value === control.value)
+        || submitted.controls.filter(item => item.name === control.name).length !== 1) return false;
+    return exactRecordField(source, control.name)?.value === control.value;
+  });
 }
 
 async function recordInputs(context, execution, before) {
@@ -151,14 +180,19 @@ async function recordInputs(context, execution, before) {
     verifiedObservation(context.artifactDir, source, source.evidence),
     verifiedObservation(context.artifactDir, current, current.evidence)
   ]);
-  if (!confirmed || !successfulSave(save, confirmed, lookup.confirmationQuote, origin)) return [];
+  if (!confirmed || !successfulSave(save, confirmed, lookup, origin)) return [];
   if (!lookupPage || lookupPage.url !== before.url || digest(lookupPage.controls) !== digest(before.controls)) return [];
+  const prior = execution.observations.slice(0, source.sequence - 1);
+  const originals = lookup.binding === 'issued_reference'
+    ? await Promise.all(prior.map(row => verifiedObservation(context.artifactDir, row, row.evidence))) : [];
+  if (originals.some(row => !row)) return [];
   const choices = options.flatMap(control => {
+    if (lookup.binding === 'issued_reference'
+        && !issuedProof(context.design.testCase, context.authorization.sitePolicy, save, confirmed, originals, control.lookup)) return [];
     if (before.controls.filter(item => item.name === control.name).length !== 1) return [];
     const fields = confirmed.recordFields.filter(field => field.label === control.name);
     if (fields.length !== 1 || !canUseRecordReference(fields[0])) return [];
     const { label, value } = fields[0];
-    const prior = execution.observations.slice(0, source.sequence - 1);
     if (context.design.testCase.testData.some(data => data.value === value)
         || prior.some(observation => observation.text.split(/\s+/).includes(value) || observation.controls.some(item => item.value === value)
           || observation.recordFields?.some(item => item.value === value))) return [];
@@ -434,7 +468,7 @@ async function recordEvidence(context, observations, actions) {
   const filled = observations.get(fill.afterEvidenceId);
   const outcome = observations.get(read.afterEvidenceId);
   if (!source || !filled || !outcome || ![save, fill, read].every(action => recordedAction(events, action))
-      || !successfulSave(save, source, spec.confirmationQuote, authorization.sitePolicy.origin)
+      || !successfulSave(save, source, spec, authorization.sitePolicy.origin)
       || source.sequence >= observations.get(fill.beforeEvidenceId).sequence || filled.id !== read.beforeEvidenceId
       || read.lookup.state !== 'responded' || read.lookup.url !== outcome.url
       || !allowsRequest(authorization.sitePolicy, outcome.url, 'GET', false)
@@ -444,6 +478,11 @@ async function recordEvidence(context, observations, actions) {
   const input = filled.controls.filter(control => control.name === label && !control.sensitive && control.lookup?.action === outcome.url);
   if (from.length !== 1 || !canUseRecordReference(from[0]) || input.length !== 1 || input[0].value !== from[0].value
       || fill.input !== from[0].value) return null;
+  if (spec.binding === 'issued_reference') {
+    const prior = [...observations.values()].filter(row => row.sequence < source.sequence);
+    if (prior.length !== source.sequence - 1 || authorization.allowWrites !== true || events[0].allowWrites !== true
+        || !issuedProof(context.design.testCase, authorization.sitePolicy, save, source, prior, input[0].lookup)) return null;
+  }
   const result = outcome.recordFields?.filter(field => field.label === label);
   const matches = read.lookup.httpStatus >= 200 && read.lookup.httpStatus < 300 && result?.length === 1 && result[0].value === from[0].value;
   return { sourceEvidenceId: source.id, saveInputsEvidenceId: save.beforeEvidenceId, filledEvidenceId: filled.id,
@@ -454,7 +493,9 @@ async function readOnlyNavigation(context, observations, actions) {
   const result = new Map();
   const { authorization, design, execution } = context;
   const plan = design.testCase;
-  if (authorization?.allowWrites !== false || !authorization.allowedActions?.includes('click') || !authorization.sitePolicy || plan.sameRecordLookup
+  const target = plan.readTarget;
+  if (authorization?.allowWrites !== false || !(target ? readAdmission(authorization, target) : authorization.allowedActions?.includes('click'))
+      || !authorization.sitePolicy || plan.sameRecordLookup
       || !plan.testData.length || !plan.checks.some(check => check.evidenceScope === 'browser_observation')
       || digest(authorization) !== execution.authorizationDigest || actions.some(action => action.write)) return result;
   const events = await executionEvents(context);
@@ -463,16 +504,38 @@ async function readOnlyNavigation(context, observations, actions) {
       || open.allowWrites !== false || events.some(event => event.kind === 'write-intent')) return result;
   const start = observations.get(events.find(event => event.kind === 'observation')?.evidenceId);
   if (start?.sequence !== 1 || start.url !== authorization.url) return result;
+  if (target && (events.at(-1)?.kind !== 'close' || events.at(-1).unknownWrite !== false
+      || events.some((event, index) => event.sequence !== index + 1)
+      || !verifiedIdentity(authorization.sitePolicy.login, events, events.find(event => event.kind === 'observation'), authorization.sitePolicy.origin)
+      || events.filter(event => event.kind === 'observation').some(event => observations.get(event.evidenceId)?.url !== event.url))) return result;
   result.set(start.id, []);
   for (const action of actions) {
     const before = observations.get(action.beforeEvidenceId);
     const after = observations.get(action.afterEvidenceId);
-    if (!result.has(before.id) || before.url === after.url || action.type !== 'click' || action.controlRole !== 'link'
+    if (target) {
+      if (!authorization.allowedActions.includes(action.type)) continue;
+      if (action.type === 'reopen') {
+        if (after.url === authorization.url && recordedAction(events, action)) result.set(after.id, []);
+        continue;
+      }
+      if (!['click', 'press', 'fill', 'select', 'check', 'uncheck'].includes(action.type)) continue;
+      if (before.url === after.url) {
+        if (['click', 'press'].includes(action.type)) {
+          const change = events[action.workerSequence]?.samePageChange;
+          if (change?.beforeEvidenceId !== before.id || change.actionSequence !== action.workerSequence
+              || !change.changes?.some(key => ['headings', 'recordFields', 'title'].includes(key)
+                && digest([before[key]]) !== digest([after[key]]))) continue;
+        } else if (digest(stableView(before)) === digest(stableView(after))) continue;
+      }
+      const control = before.controls.find(item => item.ref === action.target);
+      try { checkReadAction(plan, before, control, { type: action.type, value: action.input }); } catch { continue; }
+    } else if (before.url === after.url || action.type !== 'click' || action.controlRole !== 'link') continue;
+    if (!result.has(before.id)
         || !allowsRequest(authorization.sitePolicy, before.url, 'GET', false)
         || !allowsRequest(authorization.sitePolicy, after.url, 'GET', false) || !recordedAction(events, action)) continue;
-    result.set(after.id, [...result.get(before.id), { evidenceId: before.id, link: action.control }]);
+    result.set(after.id, [...result.get(before.id), { evidenceId: before.id, link: action.control, target: action.target }]);
   }
-  result.delete(start.id);
+  if (!target) result.delete(start.id);
   return result;
 }
 
@@ -508,7 +571,7 @@ async function documentEvidence(context, observations) {
   const evidence = observations.get(observed[0].evidenceId);
   if (evidence?.sequence !== 1 || evidence.url !== authorization.url) return null;
   const { heading, subjectFields } = startingDocumentFields(design.testCase);
-  if (evidence.title !== heading && evidence.headings?.filter(value => value === heading).length !== 1) return null;
+  if (evidence.title !== heading && (evidence.topHeadings ?? evidence.headings)?.filter(value => value === heading).length !== 1) return null;
   if (!subjectFields.length || subjectFields.some(({ label, value }) => exactRecordField(evidence, label)?.value !== value)) return null;
   return { id: evidence.id, readContext: subjectFields.map(({ label, value }) => ({
     name: label, evidenceId: evidence.id, source: 'labeled_field', label, value,
@@ -727,6 +790,20 @@ function measuredOpinion(row, observations, timeline, plan, sameRecord, refs, fi
   if (!evidence) return { code: 'unverified_outcome_snapshot' };
   if (!row.evidenceIds.includes(evidence.id)) return { code: 'outcome_not_listed' };
   if (plan.documentObservation) return measuredDocument(row, evidence, plan, document);
+  if (plan.readTarget) {
+    const selected = row.observation?.binding;
+    const match = [...refs.readBindings].find(([handle, proof]) =>
+      (!selected || handle === selected) && proof.checkId === row.checkId && proof.observation.id === evidence.id
+      && (!row.observation.label || row.observation.label === proof.observation.label)
+      && (!row.observation.source || row.observation.source === 'labeled_field')
+      && quote === proof.observation.quote);
+    if (!match) return { code: 'unverified_read_outcome' };
+    if (row.conditions?.status !== 'confirmed' || !isText(row.conditions.reason) || !Array.isArray(row.conditions.data)
+        || row.conditions.data.length || row.conditions.readContext !== undefined || row.readbackFields !== undefined) {
+      return { code: 'conditions_not_confirmed' };
+    }
+    return { ...match[1], data: [] };
+  }
   if (!isText(quote) || ![evidence.text, evidence.title, ...evidence.controls.filter(control => !control.sensitive)
     .flatMap(control => [control.name, String(visibleValue(control) ?? '')])]
     .some(value => typeof value === 'string' && value.includes(quote))) return { code: 'outcome_quote_not_visible' };
@@ -785,6 +862,8 @@ function measuredOpinion(row, observations, timeline, plan, sameRecord, refs, fi
     data.push({ ...input, name: binding.name });
   }
   const measuredSave = evidence.id === sameRecord?.sourceEvidenceId;
+  if (plan.sameRecordLookup?.binding === 'issued_reference' && row.checkId === plan.sameRecordLookup.saveCheckId
+      && row.verdict === 'pass' && (!measuredSave || !sameRecord?.matches)) return { code: 'no_verified_readback_chain' };
   if (measuredSave && refs.checkboxData && !data.some(input => input.name === refs.checkboxData)) {
     return { code: 'missing_checkbox_input', name: refs.checkboxData };
   }
@@ -847,6 +926,10 @@ function resultOpinion(value, design, designReview, observations, timeline, same
     const readbackFields = measured.fromReadback && Array.isArray(row.readbackFields)
       ? row.readbackFields.map(({ name, field, reason }) => ({ name, ...refs.readbackFields.get(field), ...(isText(reason) ? { reason } : {}) }))
       : undefined;
+    if (verdict === 'pass' && plan.sameRecordLookup?.binding === 'issued_reference' && checkId === plan.sameRecordLookup.saveCheckId) {
+      cited.add(sameRecord.filledEvidenceId);
+      cited.add(sameRecord.readbackEvidenceId);
+    }
     if (measured.fromReadback) {
       cited.add(sameRecord.sourceEvidenceId);
       cited.add(sameRecord.filledEvidenceId);
@@ -878,6 +961,7 @@ export async function reviewExecutionEvidence(context, ask) {
     new Set(check.status === 'observed' ? check.evidenceIds.filter(id => byId.has(id)) : [])]));
   const plan = design.testCase;
   const refs = reviewReferences(byId, plan, sameRecord);
+  refs.readBindings = readBindings(plan, navigation, byId);
   const handles = new Map([...refs.snapshots].map(([handle, id]) => [id, handle]));
   const sameRecordProof = sameRecord ? {
     preSaveSnapshot: handles.get(sameRecord.saveInputsEvidenceId),
@@ -900,7 +984,13 @@ export async function reviewExecutionEvidence(context, ask) {
       ...(plan.documentObservation ? { documentObservation: document
         ? { verified: true, snapshot: handles.get(document.id) }
         : { verified: false } } : {}),
-      ...(navigation.size ? { readOnlyNavigation: [...navigation].map(([outcome, earlier]) => ({
+      ...(plan.readTarget ? { readBindings: [...refs.readBindings].map(([binding, proof]) => ({
+        binding, checkId: proof.checkId, snapshot: handles.get(proof.observation.id), label: proof.observation.label,
+        quote: proof.observation.quote, concept: proof.observation.concept, method: proof.observation.method,
+        section: proof.observation.section, fieldRole: proof.observation.fieldRole,
+        subjects: proof.readContext.map(({ evidenceId, ...subject }) => ({ ...subject, snapshot: handles.get(evidenceId) })),
+      })) } : {}),
+      ...(navigation.size && !plan.readTarget ? { readOnlyNavigation: [...navigation].map(([outcome, earlier]) => ({
         outcome: handles.get(outcome), earlier: earlier.map(({ evidenceId, link }) => ({ snapshot: handles.get(evidenceId), link })),
       })) } : {}),
       inputs: [...refs.inputs].map(([handle, { evidenceId, ref, ...entry }]) => ({ handle, snapshot: handles.get(evidenceId), ...entry })),
@@ -925,6 +1015,7 @@ export async function reviewExecutionEvidence(context, ask) {
         return { ...issue, evidenceToCheck: 'Corroborate the original save with verified preSaveInputHandles and readbackFields. The issued reference is separate. Use only matched evidence and judge this check independently.' };
       }
       const check = plan.checks.find(check => check.id === issue.checkId);
+      if (plan.readTarget) return { ...issue, evidenceToCheck: 'Select one verified readBindings entry for this check, copy its binding, snapshot and exact quote to observation and cite that snapshot. Leave conditions.data empty and omit readContext. Explain each applicable condition. If no binding proves this check, return inconclusive.' };
       if (document) return { ...issue, evidenceToCheck: 'Use the verified starting document and exact assigned measured field label and value. Leave conditions.data empty and omit conditions.readContext. Return inconclusive if the measured field cannot be verified.' };
       if (navigation.size && check.evidenceScope === 'browser_observation'
           && ['missing_read_context', 'unverified_read_context', 'unverified_read_outcome', 'read_context_outside_navigation', 'input_requires_trigger_snapshot'].includes(issue.code)) {
