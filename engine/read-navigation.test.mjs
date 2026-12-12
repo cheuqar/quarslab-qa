@@ -99,6 +99,8 @@ async function designed(browser, testCase, steps, rule, answers) {
   const authored = await engine.design(context);
   assert.equal(authored.status, 'ok', JSON.stringify(authored.error));
   const { data: design } = authored;
+  assert.equal(authored.calls.length, 4, 'no scenario retry for an advisory route hint');
+  assert.equal(design.scenario.evidenceRoute, undefined);
   const reviewed = await engine.reviewDesign({ ...context, design });
   assert.equal(reviewed.data?.verdict, 'proceed', JSON.stringify(reviewed.error));
   return { engine, context: { ...context, design, designReview: reviewed.data } };
@@ -147,7 +149,7 @@ async function runLocal(local, setup, policy, permissions) {
   return { result: reviewed.data, full };
 }
 
-for (const variant of ['direct', 'changed', 'same URL', 'decoy', 'ambiguous', 'wrong subject', 'wrong heading', 'missing final key', 'forged outcome']) {
+for (const variant of ['direct', 'changed', 'planned subjects', 'same URL', 'decoy', 'ambiguous', 'wrong subject', 'wrong heading', 'missing final key', 'forged outcome']) {
   test('local Chromium reads an existing record, ' + variant, chromiumTest, async t => {
     const direct = variant === 'direct';
     const value = variant === 'changed' ? 'Birch Team' : 'Oak Team';
@@ -161,8 +163,11 @@ for (const variant of ['direct', 'changed', 'same URL', 'decoy', 'ambiguous', 'w
     const samePage = '<h1>Summary</h1><button onclick="document.body.innerHTML= document.querySelector(&quot;template&quot;).innerHTML">Open assignment</button><template>' + details + '</template>';
     const local = await localBrowser(t, url => [200, variant === 'same URL' ? samePage : direct || url === '/detail' ? details :
       url === '/' ? list : '<h1>Summary</h1><dl><dt>Archive reference</dt><dd>AC-8</dd></dl><a href="/detail">Open assignment</a>']);
-    const setup = await designed(local.browser, plan, { steps: [{ id: 'P1', instruction: 'Read the assignment.' }],
-      checkSteps: [{ stepId: 'P1', checkId: 'C1' }] }, rule, {
+    const repaired = variant === 'planned subjects';
+    const draft = repaired ? { ...plan, operatorRole: 'authorized tester', evidenceRoute: 'existing_record', readTarget: undefined } : plan;
+    const setup = await designed(local.browser, draft, { steps: [{ id: 'P1', instruction: 'Read the assignment.' }],
+      ...(repaired ? { readTarget: plan.readTarget } : {}), checkSteps: [{ stepId: 'P1', checkId: 'C1' }] }, rule, {
+      ...(repaired ? { scenario: { title: draft.title, objective: rule, evidenceRoute: { kind: 'other' } } } : {}),
       'browser-execution'({ current }) {
         const selected = current.controls.find(control => control.rowFields?.some(item => item.value === 'AC-8') || control.name === 'Open assignment');
         if (selected) return { action: { type: 'click', target: selected.ref } };
@@ -180,7 +185,7 @@ for (const variant of ['direct', 'changed', 'same URL', 'decoy', 'ambiguous', 'w
     const { result } = await runLocal(local, setup, { readPaths: ['/summary', '/detail', '/unrelated'] },
       { allowWrites: false, allowedActions: direct ? [] : ['click'] });
     assert.deepEqual(local.traffic, direct || variant === 'same URL' ? ['GET /'] : ['GET /', 'GET /summary', 'GET /detail']);
-    assert.equal(result.verdict, direct || variant === 'same URL' ? 'pass' : variant === 'changed' ? 'fail' : 'inconclusive', JSON.stringify(result));
+    assert.equal(result.verdict, direct || repaired || variant === 'same URL' ? 'pass' : variant === 'changed' ? 'fail' : 'inconclusive', JSON.stringify(result));
     if (variant === 'changed') {
       assert.equal(result.checks[0].observation.quote, 'Custodian\nBirch Team');
       assert.equal(result.checks[0].evidenceIds.length, 3);
@@ -188,7 +193,7 @@ for (const variant of ['direct', 'changed', 'same URL', 'decoy', 'ambiguous', 'w
   });
 }
 
-for (const variant of ['new reference', 'preexisting reference', 'ambiguous reference', 'no corroboration', 'wrong input', 'wrong reference']) {
+for (const variant of ['new reference', 'scope completed by plan', 'preexisting reference', 'ambiguous reference', 'no corroboration', 'wrong input', 'wrong reference']) {
   test('local Chromium reads back one authorized save without prescribed wording, ' + variant, chromiumTest, async t => {
     const material = 'Training binder';
     const reference = 'BX-329';
@@ -207,12 +212,14 @@ for (const variant of ['new reference', 'preexisting reference', 'ambiguous refe
     const business = 'After filing a new box, look it up by its issued ID and confirm the recorded material.';
     const newPlan = { title: 'File a box', preconditions: [], testData: [{ name: 'Material', value: material }],
       checks: [{ id: 'save', title: 'Issue a box ID', expected: 'One new box ID is displayed.', evidenceScope: 'browser_observation' },
-        { id: 'read', title: 'Reopen the issued box', expected: 'Material matches the filed item.', evidenceScope: 'same_record_readback' }] };
+        { id: 'read', title: 'Reopen the issued box', expected: 'Material matches the filed item.', evidenceScope: variant === 'scope completed by plan' ? 'browser_observation' : 'same_record_readback' }] };
     const steps = { steps: [{ id: 'A', instruction: 'File {{data:Material}} once.' }, { id: 'B', instruction: 'Read back the issued box.' }],
       checkSteps: [{ stepId: 'A', checkId: 'save' }, { stepId: 'B', checkId: 'read' }],
       sameRecordLookup: { saveCheckId: 'save', readbackCheckId: 'read' } };
     let saved;
     const setup = await designed(local.browser, newPlan, steps, business, {
+      ...(variant === 'scope completed by plan' ? { scenario: { title: newPlan.title, objective: business,
+        evidenceRoute: [{ kind: 'existing_record' }] } } : {}),
       'browser-execution'({ current, sameRecordInputs, lookupPending }) {
         const ref = name => current.controls.find(control => control.name === name)?.ref;
         const click = name => ({ action: { type: 'click', target: ref(name) } });
@@ -250,12 +257,14 @@ for (const variant of ['new reference', 'preexisting reference', 'ambiguous refe
     });
     assert.equal(setup.context.design.testCase.sameRecordLookup.confirmationQuote, undefined);
     assert.equal(setup.context.design.testCase.sameRecordLookup.binding, 'issued_reference');
+    assert.equal(setup.context.design.testCase.checks[1].evidenceScope, 'same_record_readback');
     const { result } = await runLocal(local, setup, { readPaths: ['/find', '/search'], writePaths: ['/file'] },
       { allowWrites: true, allowSameRecordLookup: true, allowedActions: ['fill', 'click'] });
     assert.equal(local.traffic.filter(item => item.startsWith('POST')).length, 1, 'never replay the save');
-    const reached = ['new reference', 'wrong reference'].includes(variant);
+    const valid = ['new reference', 'scope completed by plan'].includes(variant);
+    const reached = valid || variant === 'wrong reference';
     assert.deepEqual(local.traffic.filter(item => item.includes('?')), reached ? ['GET /search?key=BX-329'] : []);
-    assert.equal(result.verdict, variant === 'new reference' ? 'pass' : 'inconclusive', JSON.stringify(result));
-    if (variant !== 'new reference') assert.ok(!result.checks.some(item => item.verdict === 'pass'));
+    assert.equal(result.verdict, valid ? 'pass' : 'inconclusive', JSON.stringify(result));
+    if (!valid) assert.ok(!result.checks.some(item => item.verdict === 'pass'));
   });
 }

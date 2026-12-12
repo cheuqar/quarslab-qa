@@ -19,8 +19,24 @@ function groundedFindings(value, sourceMap) {
   });
 }
 
+const ROUTES = ['existing_record', 'save_and_reopen', 'other'];
+
+function routeShape(value) {
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return 'array';
+  if (typeof value === 'string') return ROUTES.includes(value) ? 'known_string' : 'unknown_string';
+  return typeof value;
+}
+
+function evidenceRoute(value) {
+  requireContract(value === undefined || ROUTES.includes(value),
+    `Invalid evidenceRoute (${routeShape(value)}). Use one top-level string "existing_record", "save_and_reopen" or "other". Put readTarget or sameRecordLookup alongside it as a separate field.`);
+  return value;
+}
+
 function scenarioData(value) {
   requireContract(isText(value.title) && isText(value.objective), 'The scenario needs a title and objective.');
+  // A preliminary scenario has no authority over the case or its evidence.
   return { title: value.title, objective: value.objective };
 }
 
@@ -50,7 +66,7 @@ function documentObservation(value, { preconditions, testData, checks }, { appro
 
 function readTarget(value, testData, checks, task) {
   if (value === undefined) return;
-  const { subjects, heading, account, role } = value ?? {};
+  const { subjects, heading, account, role, signInRequirement } = value ?? {};
   requireContract(Array.isArray(subjects) && subjects.length && new Set(subjects).size === subjects.length
     && subjects.every(name => isText(testData.find(row => row.name === name)?.value))
     && checks.every(check => check.evidenceScope === 'browser_observation' && isText(check.concept)),
@@ -58,7 +74,13 @@ function readTarget(value, testData, checks, task) {
   const scope = [task.scope, ...(task.clarifications ?? []).map(({ answer }) => answer)];
   requireContract([heading, account, role].every(item => item === undefined || isText(item) && scope.some(text => text?.includes(item))),
     'Only pin a heading, sign-in account or sign-in role explicitly given in the confirmed scope. Leave unknown site details for execution.');
-  return { subjects, ...(heading ? { heading } : {}), ...(account ? { account } : {}), ...(role ? { role } : {}) };
+  if (task.designMode === 'requirements' && (account || role)) {
+    requireContract(isText(signInRequirement) && scope.some(text => text?.includes(signInRequirement))
+      && [account, role].every(item => !item || signInRequirement.includes(item)),
+      'For an explicitly required login, quote its complete instruction from confirmed scope in readTarget.signInRequirement. For an assigned business role only, use operatorRole outside readTarget and omit account, role and signInRequirement inside it.');
+  }
+  return { subjects, ...(heading ? { heading } : {}), ...(account ? { account } : {}), ...(role ? { role } : {}),
+    ...((account || role) && isText(signInRequirement) ? { signInRequirement } : {}) };
 }
 
 function selectableRules(sourceKnowledge, { runId, taskDigest, sourceInputDigest }) {
@@ -122,12 +144,25 @@ function caseData(value, sourceMap, ruleCitations, context, position) {
     'Design from requirements only. Omit documentObservation and describe the business subject, measured concept and required evidence without assuming screen labels.');
   const reading = documentObservation(value.documentObservation, { preconditions, testData, checks }, context);
   const target = readTarget(value.readTarget, testData, checks, context.task);
+  const route = context.task.designMode === 'requirements' && !position
+    ? evidenceRoute(value.evidenceRoute) : undefined;
+  const operatorRole = value.operatorRole;
+  requireContract(operatorRole === undefined || (isText(operatorRole) &&
+    [context.task.scope, ...(context.task.clarifications ?? []).map(item => item.answer)].some(text => text?.includes(operatorRole))),
+    'Use operatorRole only for the exact assigned role in confirmed scope. Do not infer sign-in or a tester confirmation.');
+  if (route === 'existing_record' && !target) {
+    requireContract(testData.some(data => isText(data.value)) && checks.every(check => isText(check.concept) &&
+      check.evidenceScope === 'browser_observation'), 'Reading an existing record needs named literal subject keys, readTarget.subjects and a single field concept per browser_observation check. Do not include login or setup as measured fields.');
+  }
+  requireContract(!target || !route || route === 'existing_record', 'A readTarget requires evidenceRoute existing_record. Omit it on a form exercise.');
   requireContract(!reading || !target, 'Choose one read contract. Keep a registered exact-label starting document separate.');
   return { title, preconditions, testData, checks, ...(reading ? { documentObservation: reading } : {}),
-    ...(target ? { readTarget: target } : {}) };
+    ...(target ? { readTarget: target } : {}), ...(operatorRole ? { operatorRole } : {}),
+    ...(route ? { evidenceRoute: route } : {}) };
 }
 
-function planData(value, designCase, designMode) {
+function planData(value, designCase, task) {
+  const { designMode } = task;
   const dataByName = new Map(designCase.testData.map(({ name, value }) => [name, value]));
   const dataReference = /\{\{data:([^{}\r\n]*)\}\}/g;
   const steps = uniqueItems(value.steps, row => {
@@ -154,24 +189,64 @@ function planData(value, designCase, designMode) {
     return { ...check, stepId: checkSteps.get(check.id) };
   });
   const lookup = value.sameRecordLookup;
-  if (lookup === undefined || lookup === null) return { ...designCase, steps, checks };
+  const requirements = designMode === 'requirements';
+  const route = requirements ? evidenceRoute(value.evidenceRoute) ?? designCase.evidenceRoute : undefined;
+  const needsReadback = checks.some(check => check.evidenceScope === 'same_record_readback');
+  requireContract(!requirements || !designCase.evidenceRoute || route === designCase.evidenceRoute,
+    'Preserve the evidenceRoute from the case. Complete the corresponding evidence declaration without changing the type of exercise.');
+  if (lookup === undefined || lookup === null) {
+    if (!requirements) return { ...designCase, steps, checks };
+    requireContract(!needsReadback && route !== 'save_and_reopen' && designCase.evidenceRoute !== 'save_and_reopen',
+      'Supply sameRecordLookup with saveCheckId and the later readbackCheckId for the one new record. Do not guess confirmationQuote.');
+    const offered = readTarget(value.readTarget, designCase.testData, checks, task);
+    requireContract(!offered || !designCase.readTarget || digest(offered) === digest(designCase.readTarget),
+      'Keep the original readTarget unchanged. Do not replace subject names, heading or sign-in requirements.');
+    let target = designCase.readTarget ?? offered;
+    const structured = checks.every(check => check.evidenceScope === 'browser_observation' && isText(check.concept));
+    const data = designCase.testData;
+    // An older draft with no route and one scope-supplied literal can only be
+    // proposed as a strict read. No subset selection or write permission.
+    if (!target && !route && structured && data.length === 1 && isText(data[0].value)
+        && task.scope.includes(data[0].value)) target = { subjects: [data[0].name], basis: 'single_scope_literal' };
+    const needsTarget = route === 'existing_record' || designCase.evidenceRoute === 'existing_record'
+      || (!route && structured && data.length);
+    requireContract(!needsTarget || target,
+      'Specify readTarget with subjects listing every applicable testData name for an existing record, including multi-page reads. For a genuinely different exercise give evidenceRoute other. A new save and lookup needs sameRecordLookup.');
+    requireContract(!target || !route || route === 'existing_record', 'Do not change an existing record read to a different exercise.');
+    return { ...designCase, steps, checks, ...(target ? { readTarget: target, evidenceRoute: 'existing_record' }
+      : { evidenceRoute: 'other' }) };
+  }
   const { saveCheckId, readbackCheckId, confirmationQuote } = lookup;
   requireContract(!designCase.documentObservation && !designCase.readTarget && (confirmationQuote === undefined ||
     isText(confirmationQuote) && confirmationQuote.length <= 160)
     && checkSteps.has(saveCheckId) && checkSteps.has(readbackCheckId)
     && steps.findIndex(step => step.id === checkSteps.get(saveCheckId)) < steps.findIndex(step => step.id === checkSteps.get(readbackCheckId)),
   'Same-record lookup needs distinct ordered save and readback checks. Omit confirmationQuote when no wording is specified.');
+  if (requirements) {
+    requireContract(!value.readTarget && (!route || route === 'save_and_reopen') && designCase.evidenceRoute !== 'existing_record',
+      'Keep an existing-record read separate from a new save and lookup.');
+    const readback = checks.find(check => check.id === readbackCheckId);
+    const save = checks.find(check => check.id === saveCheckId);
+    requireContract([undefined, 'browser_observation', 'same_record_readback'].includes(readback.evidenceScope)
+      && [undefined, 'browser_observation'].includes(save.evidenceScope)
+      && (!needsReadback || readback.evidenceScope === 'same_record_readback'),
+      'Map the save to its visible response and the readback to the same_record_readback check. Do not replace another kind of evidence.');
+    // The explicitly ordered lookup imposes the stronger proof requirement
+    // before the design is frozen and independently reviewed.
+    readback.evidenceScope = 'same_record_readback';
+  }
   const discover = !confirmationQuote && designMode === 'requirements'
     && designCase.testData.some(row => isText(row.value))
     && checks.find(check => check.id === readbackCheckId).evidenceScope === 'same_record_readback';
-  return { ...designCase, steps, checks, sameRecordLookup: { saveCheckId, readbackCheckId,
+  return { ...designCase, steps, checks, ...(requirements ? { evidenceRoute: 'save_and_reopen' } : {}), sameRecordLookup: { saveCheckId, readbackCheckId,
     ...(confirmationQuote ? { confirmationQuote } : {}), ...(discover ? { binding: 'issued_reference' } : {}) } };
 }
 
 function freezeDesign(data) {
   const { preconditions, testData, checks, documentObservation, sameRecordLookup, readTarget } = data.testCase;
   // Changing a procedure or learning a UI caption must never change the business expectation.
-  const businessDigest = digest({ sourceInputDigest: data.sourceInputDigest, preconditions, testData, ...(readTarget ? { readTarget } : {}),
+  const businessDigest = digest({ sourceInputDigest: data.sourceInputDigest, preconditions, testData,
+    ...(data.testCase.operatorRole ? { operatorRole: data.testCase.operatorRole } : {}), ...(readTarget ? { readTarget } : {}),
     checks: checks.map(({ stepId, ...check }) => check) });
   const needsConfirmation = (sameRecordLookup || checks.some(check => check.evidenceScope === 'same_record_readback'))
     && !sameRecordLookup?.confirmationQuote && sameRecordLookup?.binding !== 'issued_reference';
@@ -246,7 +321,13 @@ function fixedDesign(context, sources) {
 }
 
 function planCase(ask, designCase, task, boundaryCase) {
+  const proof = designCase.readTarget ? 'Preserve the named subject keys. Verify them again on the measured page.'
+    : designCase.evidenceRoute === 'existing_record' ? 'Required output: readTarget with subjects listing the exact names of the subject keys. The route may span pages.'
+    : designCase.evidenceRoute === 'save_and_reopen' || designCase.checks.some(check => check.evidenceScope === 'same_record_readback')
+      ? 'Required output: sameRecordLookup with two ordered check IDs. The readback check uses the issued identifier.'
+      : 'Choose readTarget for existing record fields, sameRecordLookup for a new issued-reference lookup or evidenceRoute other for a different exercise.';
   return ask('plan', {
+    ...(task.designMode === 'requirements' ? { evidenceDecision: proof } : {}),
     scope: task.scope, clarifications: task.clarifications, designMode: task.designMode,
     ...(boundaryCase ? { boundaryCase } : {}),
     designCase: {
@@ -254,7 +335,7 @@ function planCase(ask, designCase, task, boundaryCase) {
       checks: designCase.checks.map(({ id, title, expected, concept, fieldRole, observation, evidenceScope }) =>
         ({ id, title, expected, concept, fieldRole, observation, evidenceScope })),
     },
-  }, value => planData(value, designCase, task.designMode));
+  }, value => planData(value, designCase, task));
 }
 
 function caseScenario(context, testCase, scenario) {
@@ -301,7 +382,7 @@ export function createEngine({ model, browser } = {}) {
     async function ask(role, input, validate, signal = context.signal, attempts = 2) {
       const sessionId = sessionIds.get(role) ?? randomUUID();
       sessionIds.set(role, sessionId);
-      const prompt = systemPrompt(role, Boolean(context.steering?.boundaryCase || context.design?.boundary));
+      const prompt = systemPrompt(role, Boolean(context.steering?.boundaryCase || context.design?.boundary), context.task?.designMode, input);
       const promptSha256 = digest(prompt);
       const messages = [
         { role: 'system', content: prompt },
@@ -325,7 +406,12 @@ export function createEngine({ model, browser } = {}) {
         calls.push(receipt);
         accountModel(null);
         try {
-          return validate(parseModelJSON(result.text));
+          const parsed = parseModelJSON(result.text);
+          if (role === 'scenario' && Object.hasOwn(parsed, 'evidenceRoute')) {
+            // Only retain the type. Model-provided keys and values can contain private data.
+            receipt.outputNotice = { code: 'ignored_scenario_route', shape: routeShape(parsed.evidenceRoute) };
+          }
+          return validate(parsed);
         } catch (error) {
           if (!(error instanceof StageError)) throw error;
           failure = error;
@@ -405,7 +491,8 @@ export function createEngine({ model, browser } = {}) {
           const { rules, byRef } = selectableRules(sourceKnowledge, data);
           const designCase = await ask('case-data', {
             ...input, sourceKnowledge: { ...sourceKnowledge, rules }, scenario, priorTestData: revision?.priorTestData,
-            registeredSignInAvailable: Boolean(context.approvedDocumentIdentity),
+            ...(context.task.designMode === 'requirements' ? {} :
+              { registeredSignInAvailable: Boolean(context.approvedDocumentIdentity) }),
           }, value => caseData(value, sourceMap, byRef, context));
           if (designCase.questions) {
             data.caseDataQuestions = designCase.questions;
