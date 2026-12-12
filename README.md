@@ -68,6 +68,8 @@ Choose **Use once** or **Remember for this project**. Saving a note keeps it loc
 
 You can [reuse, correct or withdraw a note](docs/project-memory.md#use-a-note-again). Earlier results keep their evidence. A new case needs its own selection and permission.
 
+[See where a saved label helped and where it didn’t](docs/assisted-recovery.md). An earlier case reached a verdict in round two. A fresh project stayed inconclusive after three rounds. A separate check after a restart caught the wrong treatment on another record.
+
 ## What the preview covers
 
 - **Sources.** Use UTF-8 text, Markdown, CSV, DOCX and XLSX. Text PDFs need [additional tools](docs/knowledge/native-source-reading.md). You can also connect an [existing WeKnora service](personal/README.md#optional-weknora-connection). Public imports from both hosted Git services have been exercised. Private grants have been tested with simulated services.

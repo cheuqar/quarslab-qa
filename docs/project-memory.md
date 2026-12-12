@@ -2,6 +2,8 @@
 
 A policy calls a field **Registered payee**. The letter calls it **Payment recipient**. QA Hub checked the right claim but could not identify the field. You know the two labels mean the same thing on this letter. Give QA Hub the label, leave out the name you expect, then see what the browser actually finds.
 
+For an example with screenshots, see [how a tester used one label on two records](assisted-recovery.md) and why a one-run note could expire before the next visit.
+
 A note is optional guidance. The [original sources and confirmed business decisions](testing-your-own-app.md#design-a-test-without-a-site) still determine the expected result. If two policies disagree, resolve that with the policy owner and record a supported business decision. If a save might have gone through, [check that attempt first](testing-your-own-app.md#when-you-need-to-save).
 
 ## Give a clue
@@ -24,6 +26,7 @@ A note is optional guidance. The [original sources and confirmed business decisi
 If the reviewer needs a detail before the first site visit, open **Answer requested details**. Give a complete answer in your own words. For example, “Use the role already assigned to the tester.” A short “yes” can lose its meaning because QA Hub keeps a question that could quote private notes with the original review.
 
 1. For an eligible single read-only record or document check, look for **Notes for the new case (optional)**. Leave it empty to continue without guidance. To use a label again, tick its current version. A one-run note already used on the earlier case needs a new approved version in [Project memory](#use-a-note-again).
+   - The earlier run may warn that its note changed or is unavailable. That warning refers to the version saved with the earlier run. Check the version and reuse scope beside the checkbox for the new case before selecting it.
 2. Check the answer, scope and selected notes. Changing the selection clears the confirmation. Choose **Save answer and generate cases**. QA Hub keeps the confirmed scope, sources and decisions, then generates and reviews a new design. Inspect its steps and expectations again.
 3. If the design clears review, check the site and permissions. **Copy confirmed scope**, when offered, fills an empty authorization field. You still choose the permitted actions and authorize the visit separately.
 

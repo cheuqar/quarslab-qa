@@ -8,6 +8,8 @@ The other **5/6** assignments remained incomplete. Two stopped at design review.
 
 **These were development tasks.** Each attempt started with a fresh workspace and no knowledge of the interface. Developers reused the six goals across builds. These results cannot predict performance on a new team's applications or establish an improvement.
 
+The [later assisted study](assisted-recovery.md) revisits H5 with a tester’s field label and tries the same goal in a fresh project. It leaves every first-attempt result below unchanged.
+
 ## What a tester received
 
 | Latest assignment | Product result | What the evidence showed |
